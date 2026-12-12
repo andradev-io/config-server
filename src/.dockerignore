@@ -23,3 +23,5 @@
 **/values.dev.yaml
 LICENSE
 README.md
+# local state of a developer machine (API keys, users, signing key) must never end up in an image
+Application/ConfigServer.Application.Api/data

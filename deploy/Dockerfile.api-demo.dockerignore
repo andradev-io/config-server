@@ -9,3 +9,4 @@ src/Web
 tools
 docs
 deploy
+src/Application/ConfigServer.Application.Api/data
