@@ -38,6 +38,21 @@
       "port": 5000
     },
     {
+      "name": "config-api-local",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": [
+        "run",
+        "--project", "src/Application/ConfigServer.Application.Api",
+        "--urls", "http://localhost:5000",
+        "--environment", "Development",
+        "--ConfigSource:Path=E:/_Development/_repos/dev-vinicius-andrade/config-server-files-local",
+        "--Auth:Mode=Local",
+        "--Auth:Local:AdminUsername=admin",
+        "--Auth:Local:AdminPassword=dev-local-password"
+      ],
+      "port": 5000
+    },
+    {
       "name": "config-web",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "src/Web", "run", "dev"],

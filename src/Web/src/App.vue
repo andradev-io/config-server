@@ -6,7 +6,9 @@ import { compactGrants, grantLabel } from './auth/grants'
 import { useAuth } from './auth/session'
 import AppLogo from './components/AppLogo.vue'
 import DemoBanner from './components/DemoBanner.vue'
+import ChangePasswordDialog from './components/ChangePasswordDialog.vue'
 import ContextSelectors from './components/ContextSelectors.vue'
+import LoginForm from './components/LoginForm.vue'
 import { useContext } from './composables/useContext'
 import { allowedView, DEFAULT_VIEW, navSections, type ViewId } from './utils/nav'
 import AccessView from './views/AccessView.vue'
@@ -17,6 +19,7 @@ import EnvironmentsView from './views/EnvironmentsView.vue'
 import MergedConfigView from './views/MergedConfigView.vue'
 import OverridesView from './views/OverridesView.vue'
 import OverviewView from './views/OverviewView.vue'
+import UsersView from './views/UsersView.vue'
 import VariablesView from './views/VariablesView.vue'
 
 // ---- theme
@@ -48,6 +51,8 @@ watch(
   },
   { immediate: true },
 )
+const passwordDialog = ref(false)
+const passwordChanged = ref(false)
 const signingIn = ref(false)
 async function signIn() {
   signingIn.value = true
@@ -109,21 +114,21 @@ function toggleNav() {
     /* storage unavailable */
   }
 }
-const sections = computed(() => navSections(permissions.value))
+const sections = computed(() => navSections(permissions.value, auth.mode))
 
 // ---- current screen (no router). Screens mount on first visit and stay alive (state is preserved).
 const mode = ref<ViewId>(DEFAULT_VIEW)
 const visited = reactive(new Set<ViewId>())
 watch(mode, (m) => visited.add(m), { immediate: true })
 // The API Keys and Access screens exist only for config:admin.
-watch(permissions, (p) => (mode.value = allowedView(mode.value, p)))
+watch([permissions, () => auth.mode], ([p, m]) => (mode.value = allowedView(mode.value, p, m)))
 const isActive = (v: ViewId) => signedIn.value && mode.value === v
 
 // Leaving Overrides with unsaved changes asks first (the changes are kept if the user leaves anyway).
 const overridesDirty = ref(false)
 const leaveGuard = ref<{ show: boolean; to: ViewId }>({ show: false, to: DEFAULT_VIEW })
 function navigate(target: ViewId) {
-  const to = allowedView(target, permissions.value)
+  const to = allowedView(target, permissions.value, auth.mode)
   if (smAndDown.value) drawer.value = false
   if (to === mode.value) return
   if (mode.value === 'overrides' && overridesDirty.value) leaveGuard.value = { show: true, to }
@@ -167,7 +172,7 @@ const apiBase = getDisplayApiBaseUrl()
         :aria-label="isDark ? 'Switch to light theme' : 'Switch to dark theme'"
         @click="toggleTheme"
       />
-      <v-menu v-if="auth.mode === 'oidc' && signedIn && auth.me" location="bottom end">
+      <v-menu v-if="auth.mode !== 'none' && signedIn && auth.me" location="bottom end">
         <template #activator="{ props: menuProps }">
           <v-btn v-bind="menuProps" icon="mdi-account-circle-outline" aria-label="Account" />
         </template>
@@ -188,6 +193,7 @@ const apiBase = getDisplayApiBaseUrl()
             </div>
           </v-card-text>
           <v-card-actions>
+            <v-btn v-if="auth.me.via === 'local'" prepend-icon="mdi-lock-outline" @click="passwordDialog = true">Password</v-btn>
             <v-spacer />
             <v-btn prepend-icon="mdi-logout" @click="logout">Sign out</v-btn>
           </v-card-actions>
@@ -251,6 +257,9 @@ const apiBase = getDisplayApiBaseUrl()
         </v-alert>
         <div class="text-caption text-medium-emphasis mt-2">API: {{ apiBase }}</div>
       </v-container>
+      <v-container v-else-if="auth.status === 'unauthenticated' && auth.mode === 'local'" class="py-8">
+        <LoginForm :notice="auth.notice" />
+      </v-container>
       <v-container v-else-if="auth.status === 'unauthenticated'" class="py-8">
         <v-card max-width="420" class="mx-auto">
           <v-card-title>Sign in</v-card-title>
@@ -295,8 +304,14 @@ const apiBase = getDisplayApiBaseUrl()
         <div v-if="visited.has('access') && permissions.admin" v-show="mode === 'access'" class="page">
           <AccessView />
         </div>
+        <div v-if="visited.has('users') && permissions.admin && auth.mode === 'local'" v-show="mode === 'users'" class="page">
+          <UsersView />
+        </div>
       </div>
     </v-main>
+
+    <ChangePasswordDialog v-model="passwordDialog" @changed="passwordChanged = true" />
+    <v-snackbar v-model="passwordChanged" timeout="2500">Password changed</v-snackbar>
 
     <!-- Leaving Overrides with pending changes -->
     <v-dialog v-model="leaveGuard.show" max-width="420">

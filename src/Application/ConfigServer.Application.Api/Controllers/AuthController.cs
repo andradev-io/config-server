@@ -29,7 +29,8 @@ namespace ConfigServer.Application.Api.Controllers
                 ? new { authority = _options.Oidc.Authority, clientId = _options.Oidc.ClientId, scopes = _options.Oidc.Scopes }
                 : null;
             var demo = _demo.Enabled ? new { enabled = true, idleTtlMinutes = _demo.IdleTtlMinutes, notice = _demo.Notice } : null;
-            return Ok(new { mode = _options.Mode == AuthMode.Oidc ? "oidc" : "none", oidc, apiKeys = true, demo });
+            var mode = _options.Mode switch { AuthMode.Oidc => "oidc", AuthMode.Local => "local", _ => "none" };
+            return Ok(new { mode, oidc, apiKeys = true, demo });
         }
 
         /// <summary>
@@ -42,6 +43,7 @@ namespace ConfigServer.Application.Api.Controllers
             => Ok(new
             {
                 name = ConfigPrincipal.Name(User),
+                username = ConfigPrincipal.Via(User) == AuthVia.Local ? User.FindFirst("sub")?.Value : null,
                 roles = ConfigPrincipal.Roles(User),
                 via = ConfigPrincipal.Via(User),
                 grants = ConfigPrincipal.Grants(User).Grants
