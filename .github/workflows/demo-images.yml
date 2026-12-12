@@ -25,6 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: config-server-api
+            context: src
+            file: src/Application/ConfigServer.Application.Api/Dockerfile
+            build-args: ''
           - name: config-server-api-demo
             context: .
             file: deploy/Dockerfile.api-demo
@@ -93,7 +97,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   release:
-    # GitHub Release for the tag, created only after all three images were pushed. Notes are generated from the
+    # GitHub Release for the tag, created only after all four images were pushed. Notes are generated from the
     # merged pull requests / commits since the previous tag; v*-suffixed tags (v1.0.0-rc.1) are marked pre-release.
     if: github.event_name == 'push'
     needs: images

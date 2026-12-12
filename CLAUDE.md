@@ -32,7 +32,7 @@ Local end-to-end: `.claude/launch.json` defines `config-api-local` (built-in use
 
 Frontend (`src/Web`, Vite + Vitest, see its README): `npm install`, `npm run dev` (port 5173), `npm run build`, `npm run test`. API base URL via `VITE_API_BASE_URL` (default `http://localhost:5000`).
 
-Tests use MSTest. MSTest 4 (no `[ExpectedException]`; use `Assert.Throws`). Docker build context is `src/` (Dockerfile at `src/Application/ConfigServer.Application.Api/Dockerfile`):
+Tests use MSTest. MSTest 4 (no `[ExpectedException]`; use `Assert.Throws`). Docker build context is `src/` (Dockerfile at `src/Application/ConfigServer.Application.Api/Dockerfile`: non-root, port 8080, volumes `/app/config-files` and `/app/data`, bakes an `example` app). `deploy/docker-compose.yaml` runs API + web with `Auth:Mode=Local`. The web image takes `API_UPSTREAM` (`IDP_UPSTREAM` for the demo; old `DEMO_*` names still work, `nginx/15-upstreams.envsh`). `.github/workflows/demo-images.yml` publishes `config-server-api`, `-api-demo`, `-web`, `-demo-idp` on `v*` tags:
 
 ```bash
 docker build -f src/Application/ConfigServer.Application.Api/Dockerfile src

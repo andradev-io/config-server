@@ -1,0 +1,5 @@
+#!/bin/sh
+# Sourced by the nginx image before the templates are rendered. The DEMO_* names are the ones used up to 0.1.0 and keep
+# working. Without an identity provider (Auth:Mode=Local) /idp points nowhere, which only makes /idp answer 502.
+export API_UPSTREAM="${API_UPSTREAM:-${DEMO_API_UPSTREAM:-config-server-api:8080}}"
+export IDP_UPSTREAM="${IDP_UPSTREAM:-${DEMO_IDP_UPSTREAM:-127.0.0.1:9}}"

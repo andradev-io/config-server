@@ -7,6 +7,16 @@ per-environment access, API keys) works exactly as with an identity provider.
 It is less capable than a real identity provider: no single sign-on, no multi-factor, no password policy beyond a minimum
 length, one server process. Use a provider when you need those; see [keycloak-setup.md](keycloak-setup.md).
 
+## Quickest way: Docker Compose
+
+```
+ADMIN_PASSWORD='at least 10 characters' docker compose -f deploy/docker-compose.yaml up -d
+```
+
+Open http://localhost:8080. This runs [deploy/docker-compose.yaml](../deploy/docker-compose.yaml): the API, the web UI,
+and two volumes (your configurations, and the users and keys). Images are published from version 0.2.0; before that, add
+`--build`. In PowerShell set `$env:ADMIN_PASSWORD` first.
+
 ## Turn it on
 
 Set these environment variables (or the same names in `.env`, with `__` for sections):

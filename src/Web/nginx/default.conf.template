@@ -1,7 +1,7 @@
-# Rendered at container start by the nginx image (envsubst, only DEMO_* variables, see NGINX_ENVSUBST_FILTER):
-#   DEMO_API_UPSTREAM   host:port of the config server API   (default config-demo-api:8080)
-#   DEMO_IDP_UPSTREAM   host:port of the demo OIDC provider  (default config-demo-idp:9000)
-# One public origin serves the SPA, the API (/api, /config, /health) and the IdP (/idp), so the SPA is built with
+# Rendered at container start by the nginx image (envsubst, only *_UPSTREAM variables; defaults in 15-upstreams.envsh):
+#   API_UPSTREAM   host:port of the config server API
+#   IDP_UPSTREAM   host:port of the demo OIDC provider (public sandbox only)
+# One origin serves the SPA, the API (/api, /config, /health) and the demo IdP (/idp), so the SPA is built with
 # VITE_API_BASE_URL=/ and there is no CORS.
 
 # The scheme the visitor used: Traefik/Cloudflare terminate TLS in front, so trust their header when present.
@@ -49,12 +49,12 @@ server {
     location ~ ^/(api|config)(/|$) {
         limit_req zone=demo_api burst=60 nodelay;
         include /etc/nginx/snippets/proxy.conf;
-        proxy_pass http://${DEMO_API_UPSTREAM};
+        proxy_pass http://${API_UPSTREAM};
     }
 
     location = /health {
         include /etc/nginx/snippets/proxy.conf;
-        proxy_pass http://${DEMO_API_UPSTREAM};
+        proxy_pass http://${API_UPSTREAM};
     }
 
     # ---- identity provider (issuer https://<host>/idp); big headers: OIDC cookies
@@ -63,7 +63,7 @@ server {
         include /etc/nginx/snippets/proxy.conf;
         proxy_buffer_size 16k;
         proxy_buffers 4 16k;
-        proxy_pass http://${DEMO_IDP_UPSTREAM};
+        proxy_pass http://${IDP_UPSTREAM};
     }
 
     # ---- SPA: hashed assets never change, everything else falls back to index.html (client-side routes, the OIDC callback
