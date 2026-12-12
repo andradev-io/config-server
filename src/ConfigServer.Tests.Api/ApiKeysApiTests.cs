@@ -177,7 +177,10 @@ namespace ConfigServer.Tests.Api
             var (_, key) = await CreateKey("{\"name\":\"web-prod\",\"apps\":[\"web\"],\"environments\":[\"prod\"]}");
 
             Assert.AreEqual(HttpStatusCode.OK, (await WithKey(key, HttpMethod.Get, "/config/web/prod")).StatusCode);
-            Assert.AreEqual(HttpStatusCode.OK, (await WithKey(key, HttpMethod.Get, "/config/web/PROD")).StatusCode);
+            // The key allows PROD (environment names ignore case for keys). Whether prod.json is then found depends on the
+            // file system: case-sensitive on Linux (404), not on Windows or macOS.
+            var upperCase = OperatingSystem.IsLinux() ? HttpStatusCode.NotFound : HttpStatusCode.OK;
+            Assert.AreEqual(upperCase, (await WithKey(key, HttpMethod.Get, "/config/web/PROD")).StatusCode);
             Assert.AreEqual(HttpStatusCode.Forbidden, (await WithKey(key, HttpMethod.Get, "/config/web/dev")).StatusCode);
             Assert.AreEqual(HttpStatusCode.Forbidden, (await WithKey(key, HttpMethod.Get, "/config/api/prod")).StatusCode);
             Assert.AreEqual(HttpStatusCode.Forbidden, (await WithKey(key, HttpMethod.Get, "/api/apps/api/files")).StatusCode);
