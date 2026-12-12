@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Claims;
 using ConfigServer.Domain.Security;
 using ConfigServer.Domain.Security.ApiKeys;
+using ConfigServer.Domain.Security.Local;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Logging;
 
@@ -48,6 +49,7 @@ namespace ConfigServer.Application.Api.Authentication
     {
         public const string None = "none";
         public const string Oidc = "oidc";
+        public const string Local = "local";
         public const string ApiKey = "apikey";
     }
 
@@ -103,6 +105,23 @@ namespace ConfigServer.Application.Api.Authentication
             var identity = new ClaimsIdentity(AuthenticationType, ClaimTypes.Name, ConfigClaimTypes.Role);
             identity.AddClaim(new Claim(ConfigClaimTypes.Via, AuthVia.Oidc));
             AddGrants(identity, grants);
+            principal.AddIdentity(identity);
+        }
+
+        /// <summary>
+        /// Called after a local token is validated: strips spoofable server claims and adds the grants of the stored user
+        /// (the token only proves who the user is; roles are read from the store on every request).
+        /// </summary>
+        public static void ApplyLocalUser(ClaimsPrincipal principal, LocalUser user)
+        {
+            if (principal == null) return;
+            foreach (var tokenIdentity in principal.Identities)
+                foreach (var claim in tokenIdentity.Claims.Where(c => c.Type.StartsWith(ConfigClaimTypes.Namespace, StringComparison.OrdinalIgnoreCase)).ToList())
+                    tokenIdentity.TryRemoveClaim(claim);
+
+            var identity = new ClaimsIdentity(AuthenticationType, ClaimTypes.Name, ConfigClaimTypes.Role);
+            identity.AddClaim(new Claim(ConfigClaimTypes.Via, AuthVia.Local));
+            AddGrants(identity, AccessGrants.FromRoles(user.Roles ?? Array.Empty<string>()));
             principal.AddIdentity(identity);
         }
 

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ConfigServer.Application.Api.Configuration;
 using ConfigServer.Domain.Git;
 using ConfigServer.Domain.Security.ApiKeys;
+using ConfigServer.Domain.Security.Local;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -14,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace ConfigServer.Application.Api.Authentication
 {
@@ -39,13 +41,20 @@ namespace ConfigServer.Application.Api.Authentication
                 {
                     o.ForwardDefaultSelector = context =>
                         ApiKeyAuthenticationHandler.HasApiKey(context.Request) ? AuthSchemes.ApiKey
-                        : options.Mode == AuthMode.Oidc ? AuthSchemes.Bearer
+                        : options.Mode == AuthMode.Oidc || options.Mode == AuthMode.Local ? AuthSchemes.Bearer
                         : AuthSchemes.None;
                 })
                 .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(AuthSchemes.ApiKey, null);
 
             if (options.Mode == AuthMode.None)
                 authentication.AddScheme<AuthenticationSchemeOptions, NoAuthenticationHandler>(AuthSchemes.None, null);
+            else if (options.Mode == AuthMode.Local)
+            {
+                AddLocalUsers(services, configuration, environment, options.Local);
+                authentication.AddJwtBearer(AuthSchemes.Bearer, jwt => ConfigureLocalJwtBearer(jwt));
+                services.AddOptions<JwtBearerOptions>(AuthSchemes.Bearer).Configure<LocalTokenService>((jwt, tokens) => tokens.ValidationParameters(jwt.TokenValidationParameters));
+                services.AddHostedService<LocalUserBootstrap>();
+            }
             else
                 authentication.AddJwtBearer(AuthSchemes.Bearer, jwt => ConfigureJwtBearer(jwt, options.Oidc));
 
@@ -63,6 +72,48 @@ namespace ConfigServer.Application.Api.Authentication
             services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, JsonAuthorizationResultHandler>();
             services.Configure<MvcOptions>(o => o.Filters.Add<AccessScopeFilter>());
             return services;
+        }
+
+        /// <summary>Validation parameters are added by the <see cref="LocalTokenService"/> (it owns the signing key).</summary>
+        private static void ConfigureLocalJwtBearer(JwtBearerOptions jwt)
+        {
+            jwt.MapInboundClaims = false;
+            jwt.Events = new JwtBearerEvents
+            {
+                OnTokenValidated = async context =>
+                {
+                    var username = context.Principal?.FindFirst("sub")?.Value;
+                    var user = username == null ? null : await context.HttpContext.RequestServices.GetRequiredService<LocalUserManager>().GetAsync(username);
+                    if (user == null || user.IsDisabled)
+                    {
+                        context.Fail("The user does not exist or is disabled.");
+                        return;
+                    }
+                    ConfigPrincipal.ApplyLocalUser(context.Principal, user);
+                }
+            };
+        }
+
+        /// <summary>Users file (Auth:Local:UsersPath) and token service; the file must not be inside the config source.</summary>
+        private static void AddLocalUsers(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment, LocalAuthOptions local)
+        {
+            var contentRoot = environment?.ContentRootPath ?? Directory.GetCurrentDirectory();
+            var usersPath = Path.GetFullPath(local.UsersPath, contentRoot);
+            var keyPath = Path.GetFullPath(local.SigningKeyPath, contentRoot);
+            var configPath = configuration[ConfigSourceServiceCollectionExtensions.PathKey];
+            EnsureOutside(usersPath, configPath, ConfigSourceServiceCollectionExtensions.PathKey, "Auth:Local:UsersPath");
+            if (string.IsNullOrWhiteSpace(local.SigningKey))
+                EnsureOutside(keyPath, configPath, ConfigSourceServiceCollectionExtensions.PathKey, "Auth:Local:SigningKeyPath");
+
+            services.TryAddSingleton(TimeProvider.System);
+            services.TryAddSingleton<ILocalUserStore>(sp =>
+            {
+                EnsureOutside(usersPath, sp.GetService<GitConfigSourceOptions>()?.LocalPath, "the Git config source LocalPath", "Auth:Local:UsersPath");
+                return new JsonFileLocalUserStore(usersPath);
+            });
+            services.TryAddSingleton(sp => new LocalUserManager(sp.GetRequiredService<ILocalUserStore>(), sp.GetRequiredService<TimeProvider>()));
+            services.AddSingleton(sp => new LocalTokenService(local, contentRoot, sp.GetRequiredService<TimeProvider>()));
+            services.AddSingleton(sp => new LoginThrottle(local, sp.GetRequiredService<TimeProvider>()));
         }
 
         private static void ConfigureJwtBearer(JwtBearerOptions jwt, OidcAuthOptions oidc)
@@ -95,25 +146,25 @@ namespace ConfigServer.Application.Api.Authentication
             var configured = configuration[ApiKeyStorePathKey];
             var storePath = Path.GetFullPath(string.IsNullOrWhiteSpace(configured) ? DefaultApiKeyStorePath : configured,
                 environment?.ContentRootPath ?? Directory.GetCurrentDirectory());
-            EnsureOutside(storePath, configuration[ConfigSourceServiceCollectionExtensions.PathKey], ConfigSourceServiceCollectionExtensions.PathKey);
+            EnsureOutside(storePath, configuration[ConfigSourceServiceCollectionExtensions.PathKey], ConfigSourceServiceCollectionExtensions.PathKey, ApiKeyStorePathKey);
 
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<IApiKeyStore>(sp =>
             {
-                EnsureOutside(storePath, sp.GetService<GitConfigSourceOptions>()?.LocalPath, "the Git config source LocalPath");
+                EnsureOutside(storePath, sp.GetService<GitConfigSourceOptions>()?.LocalPath, "the Git config source LocalPath", ApiKeyStorePathKey);
                 return new JsonFileApiKeyStore(storePath);
             });
             services.TryAddSingleton(sp => new ApiKeyManager(sp.GetRequiredService<IApiKeyStore>(), sp.GetRequiredService<TimeProvider>()));
         }
 
-        private static void EnsureOutside(string storePath, string configRoot, string label)
+        private static void EnsureOutside(string storePath, string configRoot, string label, string setting)
         {
             if (string.IsNullOrWhiteSpace(configRoot)) return;
             var root = Path.GetFullPath(configRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (storePath.StartsWith(root, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(
-                    $"{ApiKeyStorePathKey} '{storePath}' is inside the configuration source ({label} '{configRoot}'). " +
-                    "Keep API key hashes out of the config repository: point it to a directory outside.");
+                    $"{setting} '{storePath}' is inside the configuration source ({label} '{configRoot}'). " +
+                    "Keep credentials out of the config repository: point it to a directory outside.");
         }
     }
 }

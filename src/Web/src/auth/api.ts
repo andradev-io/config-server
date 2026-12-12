@@ -2,7 +2,7 @@ import type { FilesClientOptions } from '../api/files'
 import { apiRoot, isObj, isStrArr, requestJson } from '../api/request'
 import { isGrant, toGrant, type Grant } from './grants'
 
-export type AuthMode = 'none' | 'oidc'
+export type AuthMode = 'none' | 'oidc' | 'local'
 
 export interface OidcInfo {
   authority: string
@@ -37,10 +37,12 @@ export function parseDemo(v: unknown): DemoInfo | null {
   return { enabled: true, idleTtlMinutes: ttl, notice }
 }
 
-export type AuthVia = 'none' | 'oidc' | 'apikey'
+export type AuthVia = 'none' | 'oidc' | 'local' | 'apikey'
 
 export interface Me {
   name: string
+  /** Login name of a built-in user (`via` = local); absent otherwise. */
+  username?: string
   roles: string[]
   via: AuthVia
   /** Scoped grants; absent on older servers (then derived from `roles`, see `effectiveGrants`). */
@@ -52,10 +54,10 @@ const isOidc = (v: unknown): v is OidcInfo =>
 
 export const isAuthInfo = (v: unknown): v is AuthInfo =>
   isObj(v) &&
-  (v.mode === 'none' || (v.mode === 'oidc' && isOidc(v.oidc))) &&
+  (v.mode === 'none' || v.mode === 'local' || (v.mode === 'oidc' && isOidc(v.oidc))) &&
   (v.oidc === null || v.oidc === undefined || isOidc(v.oidc))
 
-const VIA: readonly unknown[] = ['none', 'oidc', 'apikey']
+const VIA: readonly unknown[] = ['none', 'oidc', 'local', 'apikey']
 export const isMe = (v: unknown): v is Me =>
   isObj(v) &&
   (typeof v.name === 'string' || v.name == null) &&
@@ -80,6 +82,7 @@ export async function getAuthInfo(o: FilesClientOptions = {}): Promise<AuthInfo>
 export async function getMe(o: FilesClientOptions = {}): Promise<Me> {
   const body = await requestJson(`${apiRoot(o)}/api/auth/me`, {}, o, 'current user', isMe)
   const me: Me = { name: typeof body.name === 'string' ? body.name : '', roles: body.roles, via: body.via }
+  if (typeof body.username === 'string' && body.username) me.username = body.username
   if (Array.isArray(body.grants)) me.grants = body.grants.map((g) => toGrant(g)!)
   return me
 }

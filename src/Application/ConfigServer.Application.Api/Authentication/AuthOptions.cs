@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ConfigServer.Domain.Security;
+using ConfigServer.Domain.Security.Local;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 
@@ -13,7 +14,10 @@ namespace ConfigServer.Application.Api.Authentication
         None,
 
         /// <summary>JWT bearer tokens from any OpenID Connect provider (Keycloak, Auth0, Entra ID, ...).</summary>
-        Oidc
+        Oidc,
+
+        /// <summary>Built-in users and passwords (stored in a file); the server signs its own tokens. No identity provider needed.</summary>
+        Local
     }
 
     /// <summary>"Auth" section. Load with <see cref="Load"/> and check with <see cref="Validate"/> (throws on startup).</summary>
@@ -25,6 +29,8 @@ namespace ConfigServer.Application.Api.Authentication
 
         public OidcAuthOptions Oidc { get; set; } = new OidcAuthOptions();
 
+        public LocalAuthOptions Local { get; set; } = new LocalAuthOptions();
+
         public static AuthOptions Load(IConfiguration configuration)
         {
             var section = configuration.GetSection(SectionName);
@@ -34,7 +40,7 @@ namespace ConfigServer.Application.Api.Authentication
             if (!string.IsNullOrWhiteSpace(mode))
             {
                 if (!Enum.TryParse<AuthMode>(mode.Trim(), ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
-                    throw new InvalidOperationException($"Auth:Mode '{mode}' is not supported. Use 'None' (Development only) or 'Oidc'.");
+                    throw new InvalidOperationException($"Auth:Mode '{mode}' is not supported. Use 'None' (Development only), 'Oidc' or 'Local'.");
                 options.Mode = parsed;
             }
 
@@ -53,6 +59,19 @@ namespace ConfigServer.Application.Api.Authentication
                     StringComparer.OrdinalIgnoreCase)
             };
             if (options.Oidc.Scopes == null || options.Oidc.Scopes.Length == 0) options.Oidc.Scopes = OidcAuthOptions.DefaultScopes.ToArray();
+
+            var local = section.GetSection("Local");
+            options.Local = new LocalAuthOptions
+            {
+                UsersPath = Blank(local["UsersPath"]) ?? LocalAuthOptions.DefaultUsersPath,
+                SigningKey = Blank(local["SigningKey"]),
+                SigningKeyPath = Blank(local["SigningKeyPath"]) ?? LocalAuthOptions.DefaultSigningKeyPath,
+                TokenLifetimeMinutes = local.GetValue("TokenLifetimeMinutes", LocalAuthOptions.DefaultTokenLifetimeMinutes),
+                AdminUsername = Blank(local["AdminUsername"]) ?? LocalAuthOptions.DefaultAdminUsername,
+                AdminPassword = Blank(local["AdminPassword"]),
+                MaxFailedAttempts = local.GetValue("MaxFailedAttempts", LocalAuthOptions.DefaultMaxFailedAttempts),
+                LockoutMinutes = local.GetValue("LockoutMinutes", LocalAuthOptions.DefaultLockoutMinutes)
+            };
             return options;
         }
 
@@ -65,6 +84,12 @@ namespace ConfigServer.Application.Api.Authentication
                     throw new InvalidOperationException(
                         $"Auth:Mode=None disables authentication and is only allowed in the Development environment (current: '{environment?.EnvironmentName}'). " +
                         "Set Auth:Mode=Oidc and configure Auth:Oidc (Authority, Audience).");
+                return;
+            }
+
+            if (Mode == AuthMode.Local)
+            {
+                (Local ?? new LocalAuthOptions()).Validate();
                 return;
             }
 
@@ -102,6 +127,60 @@ namespace ConfigServer.Application.Api.Authentication
         }
 
         private static string Blank(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    /// <summary>"Auth:Local" section, used when Auth:Mode=Local.</summary>
+    public sealed class LocalAuthOptions
+    {
+        public const string DefaultUsersPath = "data/users.json";
+        public const string DefaultSigningKeyPath = "data/auth-signing.key";
+        public const int DefaultTokenLifetimeMinutes = 480;
+        public const string DefaultAdminUsername = "admin";
+        public const int DefaultMaxFailedAttempts = 5;
+        public const int DefaultLockoutMinutes = 5;
+
+        /// <summary>User file, relative to the content root. Must be outside the config source.</summary>
+        public string UsersPath { get; set; } = DefaultUsersPath;
+
+        /// <summary>Base64 key (at least 32 bytes) that signs the tokens. When empty a random key is created at <see cref="SigningKeyPath"/>.</summary>
+        public string SigningKey { get; set; }
+
+        public string SigningKeyPath { get; set; } = DefaultSigningKeyPath;
+
+        public int TokenLifetimeMinutes { get; set; } = DefaultTokenLifetimeMinutes;
+
+        /// <summary>Administrator created on first start when there are no users.</summary>
+        public string AdminUsername { get; set; } = DefaultAdminUsername;
+
+        /// <summary>Password of that administrator. When empty a random one is generated and written to the log once.</summary>
+        public string AdminPassword { get; set; }
+
+        /// <summary>Failed sign-ins per username and client address before it is locked for <see cref="LockoutMinutes"/>.</summary>
+        public int MaxFailedAttempts { get; set; } = DefaultMaxFailedAttempts;
+
+        public int LockoutMinutes { get; set; } = DefaultLockoutMinutes;
+
+        public void Validate()
+        {
+            if (TokenLifetimeMinutes < 5 || TokenLifetimeMinutes > 60 * 24 * 30)
+                throw new InvalidOperationException("Auth:Local:TokenLifetimeMinutes must be between 5 and 43200 (30 days).");
+            if (MaxFailedAttempts < 1 || LockoutMinutes < 1)
+                throw new InvalidOperationException("Auth:Local:MaxFailedAttempts and Auth:Local:LockoutMinutes must be at least 1.");
+            if (SigningKey != null)
+            {
+                byte[] key;
+                try { key = Convert.FromBase64String(SigningKey); }
+                catch (FormatException) { throw new InvalidOperationException("Auth:Local:SigningKey must be base64."); }
+                if (key.Length < 32) throw new InvalidOperationException("Auth:Local:SigningKey must decode to at least 32 bytes (for example `openssl rand -base64 48`).");
+            }
+            try { LocalUserManager.NormalizeUsername(AdminUsername); }
+            catch (LocalUserValidationException ex) { throw new InvalidOperationException("Auth:Local:AdminUsername: " + ex.Message); }
+            if (AdminPassword != null)
+            {
+                try { LocalUserManager.ValidatePassword(AdminPassword); }
+                catch (LocalUserValidationException ex) { throw new InvalidOperationException("Auth:Local:AdminPassword: " + ex.Message); }
+            }
+        }
     }
 
     public sealed class OidcAuthOptions

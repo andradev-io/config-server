@@ -90,4 +90,14 @@ describe('nav', () => {
     expect(viewTitle('access')).toBe('Access')
     expect(viewTitle('overview')).toBe('Overview')
   })
+
+  it('shows Users only to an admin on a server with built-in users, and hides Access there', () => {
+    expect(visibleNavItems(admin, 'local').map((i) => i.id)).toContain('users')
+    expect(visibleNavItems(admin, 'local').map((i) => i.id)).not.toContain('access')
+    expect(visibleNavItems(admin, 'oidc').map((i) => i.id)).not.toContain('users')
+    expect(visibleNavItems(admin, 'oidc').map((i) => i.id)).toContain('access')
+    expect(visibleNavItems(writer, 'local').map((i) => i.id)).not.toContain('users')
+    expect(allowedView('users', admin, 'oidc')).toBe('overview')
+    expect(allowedView('users', admin, 'local')).toBe('users')
+  })
 })
