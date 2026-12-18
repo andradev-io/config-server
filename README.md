@@ -1,8 +1,8 @@
 <div align="center">
 
-<a href="https://buymeacoffee.com/andradev.io"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee"></a>
+<a href="https://buymeacoffee.com/andradev.io"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="48"></a>
 
-If you support my work and want to keep me motivated to continue developing useful open source tools, consider [buying me a coffee](https://buymeacoffee.com/andradev.io) and also leave a GitHub star. ⭐
+If you support my work and want to keep me motivated to continue developing useful open source tools, consider [buying me a coffee](https://buymeacoffee.com/andradev.io) ☕ and also leave a GitHub star. ⭐
 
 </div>
 
@@ -79,10 +79,6 @@ npm --prefix src/Web run test
 ```
 
 Architecture notes, API contracts and gotchas are in [CLAUDE.md](CLAUDE.md). `tools/dev-idp` is a small local OIDC provider for testing sign-in without Keycloak.
-
-## Support
-
-If this project saves you time, you can [buy me a coffee](https://buymeacoffee.com/andradev.io). It helps keep the demo running.
 
 ## License
 
