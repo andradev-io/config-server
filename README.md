@@ -12,8 +12,6 @@ If you support my work and want to keep me motivated to continue developing usef
 
 <p align="center">
   <a href="https://config.demo.andradev.io"><b>Try the live demo</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://buymeacoffee.com/andradev.io">Buy me a coffee</a>
 </p>
 
 A configuration server. It keeps **one default config per application** plus **small per-environment overrides** (only the fields that change). A client asks for an environment and receives the default merged with that override. It replaces manual, per-environment variable substitution in CI/CD releases.
