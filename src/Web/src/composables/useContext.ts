@@ -176,6 +176,11 @@ export function createContextStore(
     }
     persist()
   }
+  /** A deleted application: drop it from the list first, so no screen reloads its files, then leave it. */
+  function forgetApp(app: string) {
+    state.apps = state.apps.filter((a) => a !== app)
+    if (state.app === app) setApp(null)
+  }
   function setEnv(env: string | null) {
     const v = name(env)
     if (v === state.env) return
@@ -248,6 +253,7 @@ export function createContextStore(
     state: state as Readonly<ContextState>,
     environmentsFor,
     setApp,
+    forgetApp,
     setEnv,
     requestApp,
     confirmPendingApp,

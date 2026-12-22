@@ -5,12 +5,13 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { FilesApiError, listFiles } from '../api/files'
 import { getAppStatus, type AppStatus } from '../api/variables'
 import { useAuth } from '../auth/session'
+import { openDeleteApp, openNewApp } from '../composables/useAppDialogs'
 import { useContext } from '../composables/useContext'
 import EnvChip from '../components/EnvChip.vue'
 import NoAppState from '../components/NoAppState.vue'
 import PageHeader from '../components/PageHeader.vue'
 import PermissionTip from '../components/PermissionTip.vue'
-import { hasNoAccess, openEnvFileDenial, variablesWriteDenial } from '../utils/access'
+import { createAppDenial, deleteAppDenial, hasNoAccess, openEnvFileDenial, variablesWriteDenial } from '../utils/access'
 import { alertType } from '../utils/alerts'
 import { envColorCss } from '../utils/envColor'
 import type { ViewId } from '../utils/nav'
@@ -122,6 +123,8 @@ const envCards = computed(() => {
 })
 const summary = computed(() => (status.value ? summarizeApp(status.value) : null))
 const declareDenial = computed(() => (app.value ? variablesWriteDenial(grants.value, app.value) : null))
+const newDenial = computed(() => createAppDenial(grants.value))
+const removeDenial = computed(() => (app.value ? deleteAppDenial(grants.value, app.value) : null))
 const MAX_KEYS = 6
 </script>
 
@@ -140,10 +143,17 @@ const MAX_KEYS = 6
           <v-btn prepend-icon="mdi-refresh" :loading="cardsLoading || ctx.state.loading" @click="ctx.refresh().then(loadCards)">
             Refresh
           </v-btn>
+          <PermissionTip :reason="newDenial">
+            <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!!newDenial" @click="openNewApp">
+              New application
+            </v-btn>
+          </PermissionTip>
         </template>
       </PageHeader>
       <v-alert v-if="ctx.state.error" type="error" variant="tonal" class="mb-4">{{ ctx.state.error }}</v-alert>
-      <div v-if="ctx.state.loaded && !cards.length" class="text-medium-emphasis pa-6 text-center">No applications found.</div>
+      <div v-if="ctx.state.loaded && !cards.length" class="text-medium-emphasis pa-6 text-center">
+        No applications yet.<template v-if="!newDenial"> Create the first one with "New application".</template>
+      </div>
       <v-row dense>
         <v-col v-for="c in cards" :key="c.name" cols="12" sm="6" lg="4" xl="3">
           <v-card class="app-card" link :aria-label="`Open ${c.name}`" @click="ctx.requestApp(c.name)">
@@ -187,6 +197,9 @@ const MAX_KEYS = 6
         <template #actions>
           <v-btn prepend-icon="mdi-arrow-left" @click="ctx.requestApp(null)">All applications</v-btn>
           <v-btn prepend-icon="mdi-refresh" :loading="loading" @click="loadStatus">Refresh</v-btn>
+          <PermissionTip :reason="removeDenial">
+            <v-btn prepend-icon="mdi-delete-outline" :disabled="!!removeDenial" @click="openDeleteApp(app)">Delete</v-btn>
+          </PermissionTip>
           <v-btn color="primary" variant="flat" prepend-icon="mdi-table-edit" @click="emit('open', 'overrides')">Open overrides</v-btn>
         </template>
       </PageHeader>

@@ -5,6 +5,7 @@
  */
 import {
   canWriteApp,
+  canSomewhere,
   canWriteEnv,
   canWriteSomeEnv,
   hasAnyAccess,
@@ -69,3 +70,11 @@ export function openEnvFileDenial(grants: Grants, app: string, env: string, hasF
   if (hasFile || canWriteEnv(grants, app, env)) return null
   return `No ${env} override file yet, and creating one needs write access to ${app} · ${env}.`
 }
+
+/** "New application": the name is free to choose, so it needs write on every environment of some application. */
+export const createAppDenial = (grants: Grants): string | null =>
+  canSomewhere(grants, 'write', { env: '*' }) ? null : 'Creating applications needs write access to all environments.'
+
+/** Deleting removes every environment's file, so it needs write on all of them. */
+export const deleteAppDenial = (grants: Grants, app: string): string | null =>
+  canWriteApp(grants, app) ? null : appWide('Deleting the application', app)

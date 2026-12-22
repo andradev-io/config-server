@@ -8,6 +8,8 @@ import AppLogo from './components/AppLogo.vue'
 import DemoBanner from './components/DemoBanner.vue'
 import ChangePasswordDialog from './components/ChangePasswordDialog.vue'
 import ContextSelectors from './components/ContextSelectors.vue'
+import DeleteAppDialog from './components/DeleteAppDialog.vue'
+import NewAppDialog from './components/NewAppDialog.vue'
 import LoginForm from './components/LoginForm.vue'
 import { useContext } from './composables/useContext'
 import { allowedView, DEFAULT_VIEW, navSections, type ViewId } from './utils/nav'
@@ -310,6 +312,8 @@ const apiBase = getDisplayApiBaseUrl()
       </div>
     </v-main>
 
+    <NewAppDialog />
+    <DeleteAppDialog />
     <ChangePasswordDialog v-model="passwordDialog" @changed="passwordChanged = true" />
     <v-snackbar v-model="passwordChanged" timeout="2500">Password changed</v-snackbar>
 

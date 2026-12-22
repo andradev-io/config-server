@@ -48,5 +48,12 @@ namespace ConfigServer.Domain.Configuration
         Task WriteReservedAsync(string application, string fileName, string content, CancellationToken cancellationToken = default);
 
         Task<ConfigDeleteResult> DeleteAsync(string application, string fileName, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Deletes the application directory with everything in it, reserved files included. The name must match the
+        /// directory exactly (ordinal). False when there is no such application (a directory without config files and
+        /// without "_variables.json" is not one).
+        /// </summary>
+        Task<bool> DeleteApplicationAsync(string application, CancellationToken cancellationToken = default);
     }
 }

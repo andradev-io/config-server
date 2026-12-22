@@ -36,6 +36,15 @@ namespace ConfigServer.Domain.Configuration
         public static bool IsValidAppName(string name)
             => !string.IsNullOrEmpty(name) && AppNameRegex.IsMatch(name) && !name.Contains("..", StringComparison.Ordinal);
 
+        public const int MaxNewAppNameLength = 100;
+
+        /// <summary>
+        /// Stricter rule for applications the server creates: also no trailing '.' (Windows drops it from directory names,
+        /// so "web." would land in "web") and a bounded length.
+        /// </summary>
+        public static bool IsValidNewAppName(string name)
+            => IsValidAppName(name) && !name.EndsWith('.') && name.Length <= MaxNewAppNameLength;
+
         public static bool IsValidFileName(string fileName)
             => !string.IsNullOrEmpty(fileName) && FileNameRegex.IsMatch(fileName);
 

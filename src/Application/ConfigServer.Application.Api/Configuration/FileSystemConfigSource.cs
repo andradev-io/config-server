@@ -153,6 +153,30 @@ namespace ConfigServer.Application.Api.Configuration
             }
         }
 
+        public async Task<bool> DeleteApplicationAsync(string application, CancellationToken cancellationToken = default)
+        {
+            RequireValidApp(application);
+            await _writeGate.WaitAsync(cancellationToken);
+            try
+            {
+                // Exact name: on a case-insensitive file system "Web" must not delete "web", whose grants are another app's.
+                var directory = Directory.Exists(_root)
+                    ? Directory.EnumerateDirectories(_root)
+                        .FirstOrDefault(d => string.Equals(Path.GetFileName(d), application, StringComparison.Ordinal))
+                    : null;
+                if (directory == null) return false;
+                if (!EnumerateConfigFiles(directory).Any() && !File.Exists(Path.Combine(directory, ConfigNames.VariablesFileName)))
+                    return false;
+
+                Directory.Delete(directory, recursive: true);
+                return true;
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
+        }
+
         // ---- helpers ----
 
         private static IEnumerable<string> EnumerateConfigFiles(string directory)

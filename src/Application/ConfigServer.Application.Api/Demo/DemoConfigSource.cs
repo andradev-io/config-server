@@ -108,6 +108,9 @@ namespace ConfigServer.Application.Api.Demo
         public Task<ConfigDeleteResult> DeleteAsync(string application, string fileName, CancellationToken cancellationToken = default)
             => Current().Source.DeleteAsync(application, fileName, cancellationToken);
 
+        public Task<bool> DeleteApplicationAsync(string application, CancellationToken cancellationToken = default)
+            => Current().Source.DeleteApplicationAsync(application, cancellationToken);
+
         private void EnforceLimits(Entry entry, string target, string content)
         {
             var existing = Directory.Exists(entry.Path)
