@@ -48,15 +48,41 @@ public sealed class ConfigServerClient
         return string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text);
     }
 
-    public async Task<TextResponse> GetTextAsync(string path, CancellationToken ct)
+    /// <summary>Message of the tool error when the API ignored maskSecrets=true. The body is never passed on in that case.</summary>
+    public const string MaskingUnsupportedMessage =
+        "API too old: it does not support maskSecrets. Upgrade the config server to a version with maskSecrets.";
+
+    /// <summary>
+    /// GET of a path that carries <c>maskSecrets=true</c>. The API confirms masking with the X-Masked-Keys-Count header; an API
+    /// that ignores the parameter (older version) sends no header and would return secrets in clear text, so the answer is
+    /// refused (fail closed) and its body discarded.
+    /// </summary>
+    public async Task<TextResponse> GetMaskedTextAsync(string path, CancellationToken ct)
     {
-        var (text, headers) = await SendAsync(HttpMethod.Get, path, null, ct);
+        var (text, headers) = await SendAsync(HttpMethod.Get, RequireMaskParameter(path), null, ct);
+        var count = MaskedCount(headers) ?? throw new ApiException(0, MaskingUnsupportedMessage);
         var keys = headers.TryGetValues("X-Masked-Keys", out var values)
             ? values.SelectMany(v => v.Split(',', StringSplitOptions.RemoveEmptyEntries)).Select(Uri.UnescapeDataString).ToList()
             : [];
-        var count = headers.TryGetValues("X-Masked-Keys-Count", out var counts) && int.TryParse(counts.FirstOrDefault(), out var n) ? n : keys.Count;
         return new TextResponse(text, keys, count);
     }
+
+    /// <summary>JSON variant of <see cref="GetMaskedTextAsync"/> (overrides grid): same confirmation required.</summary>
+    public async Task<JsonNode?> GetMaskedJsonAsync(string path, CancellationToken ct)
+    {
+        var response = await GetMaskedTextAsync(path, ct);
+        return string.IsNullOrWhiteSpace(response.Body) ? null : JsonNode.Parse(response.Body);
+    }
+
+    private static int? MaskedCount(HttpResponseHeaders headers)
+        => headers.TryGetValues("X-Masked-Keys-Count", out var counts)
+           && int.TryParse(counts.FirstOrDefault(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+            ? n : null;
+
+    private static string RequireMaskParameter(string path)
+        => path.Contains("maskSecrets=true", StringComparison.Ordinal)
+            ? path
+            : throw new InvalidOperationException("Masked reads must ask the API for maskSecrets=true.");
 
     public async Task<JsonNode?> PutJsonAsync(string path, JsonNode body, CancellationToken ct)
     {

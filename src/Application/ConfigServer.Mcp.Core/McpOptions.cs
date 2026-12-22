@@ -5,11 +5,18 @@ public sealed class McpOptions
 {
     public const string UrlVariable = "CONFIG_SERVER_URL";
     public const string KeyVariable = "CONFIG_SERVER_API_KEY";
+    public const string AllowInsecureUrlVariable = "CONFIG_SERVER_MCP_ALLOW_INSECURE_URL";
 
     public Uri BaseUrl { get; init; } = new("http://localhost:5000");
 
     /// <summary>The API key used for every call. Never accepted from a tool argument or a client.</summary>
     public string ApiKey { get; init; } = "";
+
+    /// <summary>
+    /// Opt-in: accept a plain http <see cref="BaseUrl"/> that is not loopback (the API key then travels unencrypted). Only for a
+    /// private network such as a Docker compose network where the API is reachable solely by this container.
+    /// </summary>
+    public bool AllowInsecureUrl { get; init; }
 
     /// <summary>Cap of one result (config content, raw files, list sizes), in bytes.</summary>
     public int MaxBytes { get; init; } = 65536;
@@ -34,6 +41,7 @@ public sealed class McpOptions
             BaseUrl = new Uri(string.IsNullOrWhiteSpace(url) ? "http://localhost:5000" : url!.Trim()),
             ApiKey = get(KeyVariable)?.Trim() ?? "",
             MaxBytes = Int(get("CONFIG_SERVER_MCP_MAX_BYTES"), 65536),
+            AllowInsecureUrl = Flag(get(AllowInsecureUrlVariable)),
             ReadOnly = Flag(get("CONFIG_SERVER_MCP_READ_ONLY")),
             WriteNoConfirm = Flag(get("CONFIG_SERVER_MCP_WRITE_NO_CONFIRM")),
             CallsPerHour = Int(get("CONFIG_SERVER_MCP_CALLS_PER_HOUR"), 200),
@@ -47,8 +55,9 @@ public sealed class McpOptions
             throw new InvalidOperationException($"{KeyVariable} is required: create a scoped API key in the config server and set it.");
         if (BaseUrl.Scheme is not ("http" or "https"))
             throw new InvalidOperationException($"{UrlVariable} must be an http(s) URL.");
-        if (BaseUrl.Scheme != "https" && !BaseUrl.IsLoopback)
-            throw new InvalidOperationException($"{UrlVariable} must use https unless it points to this machine (the API key would travel in clear text).");
+        if (BaseUrl.Scheme != "https" && !BaseUrl.IsLoopback && !AllowInsecureUrl)
+            throw new InvalidOperationException($"{UrlVariable} must use https unless it points to this machine (the API key would travel in clear text). "
+                + $"On a private network only (for example a Docker compose network), set {AllowInsecureUrlVariable}=true to accept plain http.");
         if (MaxBytes < 1024) throw new InvalidOperationException("CONFIG_SERVER_MCP_MAX_BYTES must be at least 1024.");
         if (CallsPerHour < 1) throw new InvalidOperationException("CONFIG_SERVER_MCP_CALLS_PER_HOUR must be at least 1.");
     }

@@ -106,19 +106,36 @@ internal sealed class McpHarness : IAsyncDisposable
             ReadOnly = readOnlyOptOut,
             WriteNoConfirm = noConfirm,
         };
-        Func<HttpMessageHandler> handler = () => h.Api.Server.CreateHandler();
+        await h.ConnectAsync(() => h.Api.Server.CreateHandler(), elicit);
+        return h;
+    }
+
+    /// <summary>
+    /// The MCP server against a fake API (<paramref name="handler"/>) instead of the real one: for API behaviours the real
+    /// server does not have, such as an older version that ignores maskSecrets.
+    /// </summary>
+    public static async Task<McpHarness> StartWithFakeApiAsync(Func<HttpMessageHandler> handler, bool noConfirm = true)
+    {
+        var h = new McpHarness { ApiKey = "cfs_fake0000_secretpart" };
+        h.Options = new McpOptions { BaseUrl = new Uri("http://localhost"), ApiKey = h.ApiKey, WriteNoConfirm = noConfirm };
+        await h.ConnectAsync(handler, null);
+        return h;
+    }
+
+    private async Task ConnectAsync(Func<HttpMessageHandler> handler, Func<ElicitRequestParams, ElicitResult>? elicit)
+    {
         var probeLogs = LoggerFactory.Create(l => { });
-        var writeTools = await McpStartup.ProbeWriteAccessAsync(h.Options, probeLogs.CreateLogger("test"), handler);
+        var writeTools = await McpStartup.ProbeWriteAccessAsync(Options, probeLogs.CreateLogger("test"), handler);
 
         var toServer = new Pipe();
         var toClient = new Pipe();
         var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
-        builder.Logging.AddProvider(new ListLoggerProvider(h.LogLines));
-        builder.Services.AddConfigServerMcp(h.Options, writeTools, handler)
+        builder.Logging.AddProvider(new ListLoggerProvider(LogLines));
+        builder.Services.AddConfigServerMcp(Options, writeTools, handler)
             .WithStreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream());
-        h.Host = builder.Build();
-        await h.Host.StartAsync();
+        Host = builder.Build();
+        await Host.StartAsync();
         var clientOptions = new McpClientOptions();
         if (elicit is not null)
         {
@@ -127,13 +144,12 @@ internal sealed class McpHarness : IAsyncDisposable
             {
                 ElicitationHandler = (request, _) =>
                 {
-                    h.ElicitRequests.Add(request!);
+                    ElicitRequests.Add(request!);
                     return ValueTask.FromResult(elicit(request!));
                 },
             };
         }
-        h.Client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()), clientOptions);
-        return h;
+        Client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()), clientOptions);
     }
 
     public async Task<CallToolResult> Call(string tool, object? args = null)

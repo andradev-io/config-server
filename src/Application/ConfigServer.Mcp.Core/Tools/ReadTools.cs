@@ -46,8 +46,8 @@ public sealed class ReadTools(ConfigServerClient api, ToolRunner runner, McpRunt
             if (string.IsNullOrEmpty(app)) return new JsonObject { ["environments"] = all };
 
             var files = await api.GetJsonAsync($"api/apps/{Esc(Names.App(app))}/files", c) as JsonArray ?? new JsonArray();
-            var present = files.Select(f => f?["name"]?.GetValue<string>()).Where(n => n is not null)
-                .Select(n => n![..n.LastIndexOf('.')]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var present = files.Select(f => f?["name"]?.GetValue<string>()).OfType<string>()
+                .Select(n => n.LastIndexOf('.') is var dot and > 0 ? n[..dot] : n).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var filtered = new JsonArray(all.Where(e => e?["name"]?.GetValue<string>() is { } n && present.Contains(n)).Select(e => e!.DeepClone()).ToArray());
             return new JsonObject { ["app"] = app, ["environments"] = filtered };
         }, ct);
@@ -68,7 +68,7 @@ public sealed class ReadTools(ConfigServerClient api, ToolRunner runner, McpRunt
         => runner.RunAsync("get_config", $"{app}/{environment}", async c =>
         {
             var fmt = ParseFormat(format);
-            var response = await api.GetTextAsync($"config/{Esc(Names.App(app))}/{Esc(Names.Environment(environment))}?maskSecrets=true&format={fmt}", c);
+            var response = await api.GetMaskedTextAsync($"config/{Esc(Names.App(app))}/{Esc(Names.Environment(environment))}?maskSecrets=true&format={fmt}", c);
             var result = new JsonObject { ["app"] = app, ["environment"] = environment, ["format"] = fmt };
             if (fmt == "json" && response.Body.Length <= runner.Options.MaxBytes)
                 result["config"] = JsonNode.Parse(response.Body);
@@ -87,7 +87,7 @@ public sealed class ReadTools(ConfigServerClient api, ToolRunner runner, McpRunt
     public Task<CallToolResult> GetFile([Description("Application name")] string app, [Description("File name such as default.json, dev.yaml or prod.env")] string fileName, CancellationToken ct = default)
         => runner.RunAsync("get_file", $"{app}/{fileName}", async c =>
         {
-            var response = await api.GetTextAsync($"api/apps/{Esc(Names.App(app))}/files/{Esc(Names.File(fileName))}?maskSecrets=true", c);
+            var response = await api.GetMaskedTextAsync($"api/apps/{Esc(Names.App(app))}/files/{Esc(Names.File(fileName))}?maskSecrets=true", c);
             return new JsonObject
             {
                 ["app"] = app,
@@ -109,8 +109,8 @@ public sealed class ReadTools(ConfigServerClient api, ToolRunner runner, McpRunt
         => runner.RunAsync("compare_environments", $"{app}:{left}..{right}", async c =>
         {
             var a = Esc(Names.App(app));
-            var l = await api.GetTextAsync($"config/{a}/{Esc(Names.Environment(left))}?maskSecrets=true&format=json", c);
-            var r = await api.GetTextAsync($"config/{a}/{Esc(Names.Environment(right))}?maskSecrets=true&format=json", c);
+            var l = await api.GetMaskedTextAsync($"config/{a}/{Esc(Names.Environment(left))}?maskSecrets=true&format=json", c);
+            var r = await api.GetMaskedTextAsync($"config/{a}/{Esc(Names.Environment(right))}?maskSecrets=true&format=json", c);
             var masked = l.MaskedKeys.Concat(r.MaskedKeys).ToHashSet(StringComparer.Ordinal);
             var diff = TreeTools.Diff(JsonNode.Parse(l.Body), JsonNode.Parse(r.Body), masked, ListLimit);
             return new JsonObject
@@ -122,8 +122,10 @@ public sealed class ReadTools(ConfigServerClient api, ToolRunner runner, McpRunt
                 ["removed"] = diff.Removed,
                 ["changed"] = diff.Changed,
                 ["hiddenSecrets"] = diff.HiddenSecrets,
+                ["typeOnlyDifferences"] = diff.TypeOnly,
                 ["truncated"] = diff.Truncated,
-                ["note"] = "Secret values are masked and not compared; hiddenSecrets lists keys present on both sides whose values may differ.",
+                ["note"] = "Secret values are masked and not compared; hiddenSecrets lists keys present on both sides whose values may differ. "
+                    + "typeOnlyDifferences lists keys reported as equal because only the type differs (a .env string \"20\" against a YAML number 20).",
             };
         }, ct);
 
@@ -177,7 +179,7 @@ public sealed class ReadTools(ConfigServerClient api, ToolRunner runner, McpRunt
         CancellationToken ct = default)
         => runner.RunAsync("get_overrides_grid", app, async c =>
         {
-            var grid = await api.GetJsonAsync($"api/apps/{Esc(Names.App(app))}/overrides?maskSecrets=true", c) as JsonObject ?? new JsonObject();
+            var grid = await api.GetMaskedJsonAsync($"api/apps/{Esc(Names.App(app))}/overrides?maskSecrets=true", c) as JsonObject ?? new JsonObject();
             var variables = grid["variables"] as JsonArray ?? new JsonArray();
             var selected = variables
                 .Where(v => string.IsNullOrWhiteSpace(search) || (v?["key"]?.GetValue<string>() ?? "").Contains(search!.Trim(), StringComparison.OrdinalIgnoreCase))

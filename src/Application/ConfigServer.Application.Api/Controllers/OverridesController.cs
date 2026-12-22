@@ -46,7 +46,8 @@ namespace ConfigServer.Application.Api.Controllers
         /// The grid limited to the environments the caller can read; the "default" scope (column and values) only when the
         /// caller can read every environment of the app. Effective values of readable environments still say when they come
         /// from the default. API keys get the same filtered view as users. Declared secrets are always masked;
-        /// maskSecrets=true also masks variables whose key looks like a credential (SecretMasker heuristic).
+        /// maskSecrets=true also masks variables whose key looks like a credential or whose value holds a URL with a
+        /// password (SecretMasker heuristics).
         /// </summary>
         [HttpGet("api/apps/{app}/overrides")]
         public async Task<IActionResult> Get(string app, [FromQuery] bool maskSecrets = false, CancellationToken cancellationToken = default)
@@ -71,7 +72,8 @@ namespace ConfigServer.Application.Api.Controllers
                 scopes.AddRange(environments);
 
                 var variables = OverridesGrid.Build(SnapshotAccess.Restrict(appSnapshot, grants), environments)
-                    .Select(v => ToJson(v, showDefault, maskSecrets && SecretMasker.LooksSecret(v.Key))).ToList();
+                    .Select(v => ToJson(v, showDefault, maskSecrets && LooksSecret(v))).ToList();
+                if (maskSecrets) Response.Headers[ConfigServer.Application.Api.Configuration.MaskedKeysHeader.CountName] = variables.Count(v => (bool)((dynamic)v).secret).ToString(System.Globalization.CultureInfo.InvariantCulture); // confirms masking to clients (MCP)
                 var warnings = snapshot.Warnings
                     .Where(w => (w.App == null || w.App == app) && SnapshotAccess.IsVisible(w, grants))
                     .Select(w => (w.File + ": " + w.Error))
@@ -187,6 +189,15 @@ namespace ConfigServer.Application.Api.Controllers
             builder.Append(ConfigNames.VariablesFileName).Append('\0').Append(await Catalog.ReadReservedAsync(app, ConfigNames.VariablesFileName, cancellationToken));
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
         }
+
+        /// <summary>
+        /// maskSecrets heuristics for one row: a credential-looking key, or a URL with a password in any scope's value
+        /// (the whole row is then masked, including scopes without it).
+        /// </summary>
+        private static bool LooksSecret(GridVariable variable)
+            => SecretMasker.LooksSecret(variable.Key)
+               || variable.Values.Values.Any(c => !c.Masked && SecretMasker.ContainsUrlCredentials(c.Value))
+               || variable.Effective.Values.Any(e => !e.Masked && SecretMasker.ContainsUrlCredentials(e.Value));
 
         private static object ToJson(GridVariable variable, bool showDefault, bool forceMask = false)
         {

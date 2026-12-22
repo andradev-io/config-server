@@ -56,14 +56,102 @@ namespace ConfigServer.Tests.Api
             Assert.AreEqual("***", root.GetProperty("clientSecret").GetString());
             Assert.AreEqual("***", root.GetProperty("custom").GetString()); // declared secret, harmless name
             Assert.AreEqual("***", root.GetProperty("api_key").GetString());
+            Assert.AreEqual("***", root.GetProperty("db").GetProperty("url").GetString()); // URL with user:pass@, harmless name
             Assert.AreEqual("h", root.GetProperty("db").GetProperty("host").GetString());
             Assert.AreEqual(3, root.GetProperty("replicas").GetInt32());
             // Placeholders are not secret values.
             Assert.AreEqual("${DB_PASSWORD}", root.GetProperty("empty").GetProperty("password").GetString());
 
             var keys = response.Headers.GetValues("X-Masked-Keys").Single().Split(',').Select(System.Uri.UnescapeDataString).ToList();
-            CollectionAssert.AreEquivalent(new[] { "db.password", "clientSecret", "custom", "api_key" }, keys);
-            Assert.AreEqual("4", response.Headers.GetValues("X-Masked-Keys-Count").Single());
+            CollectionAssert.AreEquivalent(new[] { "db.password", "db.url", "clientSecret", "custom", "api_key" }, keys);
+            Assert.AreEqual("5", response.Headers.GetValues("X-Masked-Keys-Count").Single());
+        }
+
+        private const string UrlSecretsJson =
+            "{\"payments\":{\"gateway\":\"https://merchant:gw-pa55@pay.example.com/v1\",\"public\":\"https://pay.example.com/v1\"," +
+            "\"user\":\"https://merchant@pay.example.com\",\"port\":\"http://pay:8080/x\",\"query\":\"https://pay/p?x=a:b@c\"}," +
+            "\"queues\":[[{\"url\":\"amqp://q:nested-pw@rabbit\"}]]}";
+
+        private void WriteUrlSecretFiles()
+        {
+            File.WriteAllText(Path.Combine(_host.Dir, "pay", "default.json"), UrlSecretsJson);
+            File.WriteAllText(Path.Combine(_host.Dir, "pay", "prod.yaml"), "cache:\n  url: redis://:yaml-pw@cache:6379/0\n");
+            File.WriteAllText(Path.Combine(_host.Dir, "pay", "dev.env"), "BROKER__URL=mongodb+srv://u:env-pw@cluster/db\nBROKER__NAME=b\n");
+        }
+
+        private static void AssertNoUrlSecrets(string text)
+        {
+            foreach (var leak in new[] { "gw-pa55", "nested-pw", "yaml-pw", "env-pw" })
+                Assert.IsFalse(text.Contains(leak), $"{leak} leaked: {text}");
+        }
+
+        [TestMethod]
+        public async Task Merged_config_masks_urls_with_a_password_in_every_format()
+        {
+            Directory.CreateDirectory(Path.Combine(_host.Dir, "pay"));
+            WriteUrlSecretFiles();
+
+            var response = await Get("/config/pay/prod?maskSecrets=true");
+            var json = await response.Content.ReadAsStringAsync();
+            var yaml = await (await Get("/config/pay/prod?maskSecrets=true&format=yaml")).Content.ReadAsStringAsync();
+            var env = await (await Get("/config/pay/dev?maskSecrets=true&format=env")).Content.ReadAsStringAsync();
+            var plain = await (await Get("/config/pay/prod")).Content.ReadAsStringAsync();
+
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, json);
+            AssertNoUrlSecrets(json);
+            AssertNoUrlSecrets(yaml);
+            AssertNoUrlSecrets(env);
+            StringAssert.Contains(plain, "gw-pa55"); // flag absent: unchanged
+            using var doc = JsonDocument.Parse(json);
+            var payments = doc.RootElement.GetProperty("payments");
+            Assert.AreEqual("***", payments.GetProperty("gateway").GetString());
+            Assert.AreEqual("https://pay.example.com/v1", payments.GetProperty("public").GetString());
+            Assert.AreEqual("https://merchant@pay.example.com", payments.GetProperty("user").GetString());
+            Assert.AreEqual("http://pay:8080/x", payments.GetProperty("port").GetString());
+            Assert.AreEqual("https://pay/p?x=a:b@c", payments.GetProperty("query").GetString());
+            Assert.AreEqual("***", doc.RootElement.GetProperty("cache").GetProperty("url").GetString());
+            var keys = response.Headers.GetValues("X-Masked-Keys").Single().Split(',').Select(System.Uri.UnescapeDataString).ToList();
+            CollectionAssert.AreEquivalent(new[] { "payments.gateway", "queues.url", "cache.url" }, keys);
+        }
+
+        [TestMethod]
+        public async Task Raw_files_mask_urls_with_a_password_in_json_yaml_and_env()
+        {
+            Directory.CreateDirectory(Path.Combine(_host.Dir, "pay"));
+            WriteUrlSecretFiles();
+
+            var json = await Get("/api/apps/pay/files/default.json?maskSecrets=true");
+            var yaml = await (await Get("/api/apps/pay/files/prod.yaml?maskSecrets=true")).Content.ReadAsStringAsync();
+            var env = await (await Get("/api/apps/pay/files/dev.env?maskSecrets=true")).Content.ReadAsStringAsync();
+            var jsonText = await json.Content.ReadAsStringAsync();
+
+            Assert.AreEqual(HttpStatusCode.OK, json.StatusCode, jsonText);
+            AssertNoUrlSecrets(jsonText);
+            AssertNoUrlSecrets(yaml);
+            AssertNoUrlSecrets(env);
+            StringAssert.Contains(jsonText, "https://pay.example.com/v1");
+            StringAssert.Contains(env, "BROKER__NAME=b");
+        }
+
+        [TestMethod]
+        public async Task Overrides_grid_masks_rows_holding_a_url_with_a_password()
+        {
+            Directory.CreateDirectory(Path.Combine(_host.Dir, "pay"));
+            WriteUrlSecretFiles();
+
+            var plain = await (await Get("/api/apps/pay/overrides")).Content.ReadAsStringAsync();
+            var response = await Get("/api/apps/pay/overrides?maskSecrets=true");
+            var masked = await response.Content.ReadAsStringAsync();
+
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, masked);
+            StringAssert.Contains(plain, "gw-pa55");
+            AssertNoUrlSecrets(masked);
+            using var doc = JsonDocument.Parse(masked);
+            var rows = doc.RootElement.GetProperty("variables").EnumerateArray().ToDictionary(v => v.GetProperty("key").GetString(), v => v);
+            Assert.IsTrue(rows["payments.gateway"].GetProperty("secret").GetBoolean());
+            Assert.IsTrue(rows["cache.url"].GetProperty("secret").GetBoolean());
+            Assert.IsFalse(rows["payments.public"].GetProperty("secret").GetBoolean());
+            StringAssert.Contains(masked, "https://pay.example.com/v1");
         }
 
         [TestMethod]

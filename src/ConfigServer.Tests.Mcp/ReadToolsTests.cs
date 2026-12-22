@@ -133,6 +133,37 @@ public class ReadToolsTests
     }
 
     [TestMethod]
+    public async Task Compare_treats_an_env_string_and_a_yaml_number_with_the_same_text_as_equal()
+    {
+        await using var h = await McpHarness.StartAsync();
+        File.WriteAllText(Path.Combine(h.Dir, "web", "qa.env"), "pool__max=20\npool__min=20\n");
+        File.WriteAllText(Path.Combine(h.Dir, "web", "stg.yaml"), "pool:\n  max: 20\n  min: 50\n");
+
+        var result = await h.Call("compare_environments", new { app = "web", left = "qa", right = "stg" });
+
+        Assert.IsTrue(result.IsError != true, McpHarness.Text(result));
+        var data = McpHarness.Data(result);
+        var changed = data["changed"]!.AsArray().Select(c => (string)c!["key"]!).ToArray();
+        CollectionAssert.Contains(changed, "pool.min", "\"20\" against 50 is a real difference");
+        CollectionAssert.DoesNotContain(changed, "pool.max", "\"20\" against 20 differs only by type");
+        CollectionAssert.Contains(data["typeOnlyDifferences"]!.AsArray().Select(k => (string)k!).ToArray(), "pool.max");
+    }
+
+    [TestMethod]
+    public async Task Server_info_reports_the_assembly_version_not_a_placeholder()
+    {
+        await using var h = await McpHarness.StartAsync();
+
+        var informational = typeof(ConfigServer.Mcp.McpOptions).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion;
+
+        Assert.AreEqual(informational.Split('+')[0], h.Client.ServerInfo!.Version);
+        Assert.AreNotEqual("1.0.0", h.Client.ServerInfo!.Version);
+        Assert.AreEqual("config-server", h.Client.ServerInfo!.Name);
+    }
+
+    [TestMethod]
     public async Task Single_environment_key_can_use_status_variables_and_grid_with_filtered_views()
     {
         await using var h = await McpHarness.StartAsync(apps: ["web"], environments: ["dev"]);

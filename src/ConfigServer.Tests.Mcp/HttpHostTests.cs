@@ -6,6 +6,7 @@ using ConfigServer.Mcp;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -26,9 +27,9 @@ public class HttpHostTests
         }
     }
 
-    private static async Task<(WebApplication App, HttpClient Http)> StartAsync(McpHarness api, McpHttpOptions http)
+    private static async Task<(WebApplication App, HttpClient Http)> StartAsync(McpHarness api, McpHttpOptions http, string[]? args = null)
     {
-        var app = await McpHttpHost.CreateAsync([], api.Options, http,
+        var app = await McpHttpHost.CreateAsync(args ?? [], api.Options, http,
             () => new Recorder(api.Api.Server.CreateHandler(), api.UpstreamRequests), b => b.WebHost.UseTestServer());
         await app.StartAsync();
         return (app, app.GetTestClient());
@@ -140,5 +141,154 @@ public class HttpHostTests
 
         Assert.IsTrue(applied.IsError);
         Assert.AreEqual(before, File.ReadAllText(Path.Combine(api.Dir, "web", "dev.json")));
+    }
+
+    private static async Task<HttpResponseMessage> PostMcp(HttpClient http, string url, string? origin = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json") };
+        if (origin is not null) request.Headers.Add("Origin", origin);
+        return await http.SendAsync(request);
+    }
+
+    private static async Task AssertForbiddenJson(HttpResponseMessage response, string expected)
+    {
+        Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        StringAssert.Contains(doc.RootElement.GetProperty("error").GetString(), expected);
+    }
+
+    [TestMethod]
+    public async Task Foreign_host_or_origin_is_refused_before_authentication()
+    {
+        await using var api = await McpHarness.StartApiOnlyAsync();
+        var (app, http) = await StartAsync(api, new McpHttpOptions { AccessToken = Token });
+        await using var _ = app;
+
+        await AssertForbiddenJson(await PostMcp(http, "http://attacker.example.com/mcp"), "Host not allowed");
+        await AssertForbiddenJson(await PostMcp(http, "http://localhost/mcp", "http://attacker.example.com"), "Origin not allowed");
+        await AssertForbiddenJson(await PostMcp(http, "http://localhost/mcp", "null"), "Origin not allowed");
+
+        // Passing the guard means reaching the token check (401), on any loopback name and port.
+        foreach (var url in new[] { "http://localhost/mcp", "http://127.0.0.1:8090/mcp", "http://[::1]:5000/mcp" })
+            Assert.AreEqual(HttpStatusCode.Unauthorized, (await PostMcp(http, url)).StatusCode, url);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await PostMcp(http, "http://localhost/mcp", "http://localhost:6274")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await PostMcp(http, "http://localhost/mcp", "https://127.0.0.1")).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task Configured_hosts_and_origins_are_allowed()
+    {
+        await using var api = await McpHarness.StartApiOnlyAsync();
+        var (app, http) = await StartAsync(api, new McpHttpOptions
+        {
+            AccessToken = Token, AllowedHosts = ["mcp:8080", "mcp.example.com"], AllowedOrigins = ["https://app.example.com"],
+        });
+        await using var _ = app;
+
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await PostMcp(http, "http://mcp:8080/mcp")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await PostMcp(http, "https://MCP.example.com/mcp", "https://app.example.com")).StatusCode);
+        await AssertForbiddenJson(await PostMcp(http, "http://mcp:9999/mcp"), "Host not allowed");
+        await AssertForbiddenJson(await PostMcp(http, "https://mcp.example.com/mcp", "http://app.example.com"), "Origin not allowed");
+
+        var ok = new HttpRequestMessage(HttpMethod.Get, "http://mcp:8080/health");
+        Assert.AreEqual(HttpStatusCode.OK, (await http.SendAsync(ok)).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task Health_answers_any_host_and_origin_for_probes()
+    {
+        await using var api = await McpHarness.StartApiOnlyAsync();
+        var (app, http) = await StartAsync(api, new McpHttpOptions { AccessToken = Token });
+        await using var _ = app;
+
+        var probe = new HttpRequestMessage(HttpMethod.Get, "http://10.42.0.17:8080/health");
+        probe.Headers.Add("Origin", "http://attacker.example.com");
+
+        Assert.AreEqual(HttpStatusCode.OK, (await http.SendAsync(probe)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/health")).StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow("*")]
+    [DataRow("*.example.com")]
+    [DataRow("mcp:notaport")]
+    [DataRow("mcp:0")]
+    [DataRow("http://mcp")]
+    public void Wildcard_or_malformed_allowed_hosts_fail_startup(string host)
+        => Assert.Throws<InvalidOperationException>(() => new McpHttpOptions { AccessToken = Token, AllowedHosts = [host] }.Validate());
+
+    [TestMethod]
+    [DataRow("*")]
+    [DataRow("app.example.com")]
+    [DataRow("https://app.example.com/path")]
+    [DataRow("null")]
+    public void Wildcard_or_malformed_allowed_origins_fail_startup(string origin)
+        => Assert.Throws<InvalidOperationException>(() => new McpHttpOptions { AccessToken = Token, AllowedOrigins = [origin] }.Validate());
+
+    [TestMethod]
+    public void Allowed_lists_are_read_from_the_environment()
+    {
+        var env = new Dictionary<string, string?>
+        {
+            ["CONFIG_SERVER_MCP_HTTP_ALLOWED_HOSTS"] = " mcp:8080 , mcp.example.com,",
+            ["CONFIG_SERVER_MCP_HTTP_ALLOWED_ORIGINS"] = "https://app.example.com",
+        };
+        var o = McpHttpOptions.FromEnvironment(k => env.GetValueOrDefault(k));
+
+        CollectionAssert.AreEqual(new[] { "mcp:8080", "mcp.example.com" }, o.AllowedHosts.ToArray());
+        CollectionAssert.AreEqual(new[] { "https://app.example.com" }, o.AllowedOrigins.ToArray());
+    }
+
+    [TestMethod]
+    [DataRow("--urls", "http://0.0.0.0:8080")]
+    [DataRow("--urls", "http://+:8080")]
+    [DataRow("--urls", "http://*:8080")]
+    [DataRow("--urls", "http://[::]:8080")]
+    [DataRow("--urls", "http://127.0.0.1:5000;http://mcp.example.com:5001")]
+    [DataRow("--http_ports", "8080")]
+    public async Task Anonymous_mode_is_refused_unless_every_address_is_loopback(string key, string value)
+    {
+        var options = new McpOptions { ApiKey = "k", BaseUrl = new Uri("http://localhost:5999") };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            McpHttpHost.CreateAsync([key, value], options, new McpHttpOptions { AllowAnonymous = true }, configure: b => b.WebHost.UseTestServer()));
+
+        StringAssert.Contains(ex.Message, "CONFIG_SERVER_MCP_HTTP_ALLOW_ANONYMOUS");
+    }
+
+    [TestMethod]
+    [DataRow("http://127.0.0.1:5055")]
+    [DataRow("http://localhost:5055;http://[::1]:5056")]
+    public async Task Anonymous_mode_starts_on_loopback_only_bindings(string urls)
+    {
+        await using var api = await McpHarness.StartApiOnlyAsync();
+        var (app, http) = await StartAsync(api, new McpHttpOptions { AllowAnonymous = true }, ["--urls", urls]);
+        await using var _ = app;
+        await using var client = await ConnectAsync(http, token: null);
+
+        Assert.IsTrue((await client.CallToolAsync("list_apps")).IsError != true);
+    }
+
+    [TestMethod]
+    public void A_token_makes_the_binding_check_unnecessary()
+    {
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["urls"] = "http://+:8080" }).Build();
+
+        Assert.AreEqual("http://+:8080", RequestGuard.NonLoopbackBinding(config));
+        Assert.IsFalse(new McpHttpOptions { AllowAnonymous = true, AccessToken = Token }.IsAnonymous);
+        Assert.IsNull(RequestGuard.NonLoopbackBinding(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build()), "Kestrel's default is localhost:5000");
+    }
+
+    [TestMethod]
+    public async Task Http_server_info_reports_the_assembly_version()
+    {
+        await using var api = await McpHarness.StartApiOnlyAsync();
+        var (app, http) = await StartAsync(api, new McpHttpOptions { AccessToken = Token });
+        await using var _ = app;
+        await using var client = await ConnectAsync(http);
+
+        Assert.AreEqual(ServiceCollectionExtensions.Version, client.ServerInfo!.Version);
+        Assert.AreNotEqual("1.0.0", client.ServerInfo!.Version);
     }
 }

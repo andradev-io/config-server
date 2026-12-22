@@ -49,7 +49,7 @@ public sealed class WriteTools(ConfigServerClient api, ToolRunner runner, PlanSt
             var a = Esc(app);
 
             // Current state: etag, grid (masked) for the before-values and the declared-secret flags.
-            var grid = await api.GetJsonAsync($"api/apps/{a}/overrides?maskSecrets=true", c) as JsonObject ?? throw new ApiException(0, "Unexpected answer from the config server.");
+            var grid = await api.GetMaskedJsonAsync($"api/apps/{a}/overrides?maskSecrets=true", c) as JsonObject ?? throw new ApiException(0, "Unexpected answer from the config server.");
             var etag = (string?)grid["etag"] ?? throw new ApiException(0, "The config server did not return an etag.");
             var variables = (grid["variables"] as JsonArray ?? []).OfType<JsonObject>().ToDictionary(v => (string)v["key"]!, StringComparer.Ordinal);
             RefuseSecrets(planned, variables);

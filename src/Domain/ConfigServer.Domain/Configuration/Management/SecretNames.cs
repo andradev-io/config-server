@@ -57,6 +57,52 @@ namespace ConfigServer.Domain.Configuration.Management
             return false;
         }
 
+        /// <summary>
+        /// Whether the text holds a URL with a password in its userinfo (<c>scheme://user:pass@host</c>, any scheme, also
+        /// <c>redis://:pass@host</c>), anywhere in the text. The userinfo only counts before the first '/', '?', '#' or
+        /// whitespace after "://"; an empty password or a "${...}" reference as the password is not a credential.
+        /// </summary>
+        public static bool ContainsUrlCredentials(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            var start = 0;
+            while (true)
+            {
+                var marker = text.IndexOf("://", start, StringComparison.Ordinal);
+                if (marker < 0) return false;
+                start = marker + 3;
+                if (HasScheme(text, marker) && AuthorityHasPassword(text, start)) return true;
+            }
+        }
+
+        // RFC 3986 scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ), ending right before "://".
+        private static bool HasScheme(string text, int marker)
+        {
+            var i = marker - 1;
+            var first = -1;
+            for (; i >= 0; i--)
+            {
+                var c = text[i];
+                if (!(char.IsAsciiLetterOrDigit(c) || c == '+' || c == '-' || c == '.')) break;
+                if (char.IsAsciiLetter(c)) first = i;
+            }
+            return first >= 0;
+        }
+
+        private static bool AuthorityHasPassword(string text, int start)
+        {
+            var end = start;
+            while (end < text.Length && text[end] != '/' && text[end] != '?' && text[end] != '#' && !char.IsWhiteSpace(text[end])) end++;
+            if (end == start) return false;
+            var at = text.LastIndexOf('@', end - 1, end - start);
+            if (at < 0) return false;
+            var colon = text.IndexOf(':', start, at - start);
+            if (colon < 0) return false;
+            var password = text.Substring(colon + 1, at - colon - 1);
+            if (password.Length == 0) return false;
+            return !(password.StartsWith("${", StringComparison.Ordinal) && password.EndsWith("}", StringComparison.Ordinal) && password.IndexOf('}') == password.Length - 1);
+        }
+
         private static List<string> Tokenize(string name)
         {
             var tokens = new List<string>();

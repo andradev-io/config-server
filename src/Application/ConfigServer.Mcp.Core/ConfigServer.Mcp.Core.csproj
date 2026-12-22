@@ -6,6 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <RootNamespace>ConfigServer.Mcp</RootNamespace>
+    <!-- Same default as the hosts; a stamped build (-p:Version=x.y.z, release workflow and Dockerfile) sets it for every project. -->
+    <Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
   </PropertyGroup>
 
   <ItemGroup>
