@@ -1,6 +1,6 @@
 name: demo-images
 
-# Release flow: images are published only when a version tag is pushed (git tag v1.2.3 && git push origin v1.2.3).
+# Release flow: images (api, api-demo, web, demo-idp, mcp) are published only when a version tag is pushed (git tag v1.2.3 && git push origin v1.2.3).
 # GitHub Container Registry always, Docker Hub when the DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets exist.
 # Tags: x.y.z, x.y, and latest (not for pre-releases such as v1.0.0-rc.1), plus sha-<short>.
 # Pull requests and manual runs only build (validate the Dockerfiles), nothing is pushed.
@@ -41,6 +41,10 @@ jobs:
             context: tools/demo-idp
             file: tools/demo-idp/Dockerfile
             build-args: ''
+          - name: config-server-mcp
+            context: src
+            file: src/Application/ConfigServer.Application.Mcp.Http/Dockerfile
+            build-args: ''
     steps:
       - uses: actions/checkout@v4
 
@@ -51,6 +55,13 @@ jobs:
           TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           if [ -n "$USER" ] && [ -n "$TOKEN" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Version
+        id: version
+        run: |
+          v=0.0.0-ci
+          case "$GITHUB_REF" in refs/tags/v*) v="${GITHUB_REF_NAME#v}" ;; esac
+          echo "value=$v" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -89,22 +100,49 @@ jobs:
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
-          build-args: ${{ matrix.build-args }}
+          # VERSION is read only by the MCP image (same version number as the tag, like every other release artifact)
+          build-args: |
+            ${{ matrix.build-args }}
+            VERSION=${{ steps.version.outputs.value }}
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
+  mcp-tool:
+    # The stdio MCP server as a dotnet tool (ConfigServer.Mcp, command config-server-mcp), same version as the tag. It is only
+    # packed: attached to the GitHub Release below, never pushed to nuget.org.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: src/global.json
+      - name: Pack
+        run: |
+          v=0.0.0-ci
+          case "$GITHUB_REF" in refs/tags/v*) v="${GITHUB_REF_NAME#v}" ;; esac
+          dotnet pack src/Application/ConfigServer.Application.Mcp -c Release -p:Version="$v" -o out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: config-server-mcp-tool
+          path: out/*.nupkg
+
   release:
-    # GitHub Release for the tag, created only after all four images were pushed. Notes are generated from the
+    # GitHub Release for the tag, created only after all the images were pushed and the tool was packed. Notes are generated from the
     # merged pull requests / commits since the previous tag; v*-suffixed tags (v1.0.0-rc.1) are marked pre-release.
     if: github.event_name == 'push'
-    needs: images
+    needs: [images, mcp-tool]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: config-server-mcp-tool
+          path: tool
+
       - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -116,4 +154,4 @@ jobs:
           fi
           flags=""
           case "$TAG" in *-*) flags="--prerelease" ;; esac
-          gh release create "$TAG" --repo "$REPO" --title "$TAG" --generate-notes --verify-tag $flags
+          gh release create "$TAG" --repo "$REPO" --title "$TAG" --generate-notes --verify-tag $flags tool/*.nupkg

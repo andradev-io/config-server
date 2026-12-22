@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>ConfigServer.Mcp</RootNamespace>
+    <!-- Same default as the hosts; a stamped build (-p:Version=x.y.z, release workflow and Dockerfile) sets it for every project. -->
+    <Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Same credential-name heuristic as the API (one source file, no Domain reference). -->
+    <Compile Include="..\..\Domain\ConfigServer.Domain\Configuration\Management\SecretNames.cs" Link="Shared\SecretNames.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" Version="2.5.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0" />
+  </ItemGroup>
+
+</Project>

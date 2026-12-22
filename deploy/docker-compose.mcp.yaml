@@ -1,0 +1,36 @@
+# Optional MCP server (streamable HTTP) next to the config server. Single tenant: everyone who holds MCP_HTTP_TOKEN acts
+# with the one API key below, so give that key the least access it needs (docs/mcp.md).
+#
+#   export MCP_API_KEY=cfs_...        # created in the config server (API Keys screen)
+#   export MCP_HTTP_TOKEN=$(openssl rand -hex 32)
+#   docker compose -f deploy/docker-compose.yaml -f deploy/docker-compose.mcp.yaml up -d
+#
+# PowerShell: $env:MCP_API_KEY = 'cfs_...'; then docs/mcp.md shows how to generate MCP_HTTP_TOKEN.
+#
+# MCP endpoint: http://127.0.0.1:8090/mcp with "Authorization: Bearer $MCP_HTTP_TOKEN". Put a TLS reverse proxy in front before
+# exposing it beyond this machine. Write tools are registered only when the API key can write; set CONFIG_SERVER_MCP_READ_ONLY=true to opt out.
+services:
+  mcp:
+    image: docker.io/andradevio/config-server-mcp:${CONFIG_SERVER_VERSION:-latest}
+    build:
+      context: ../src
+      dockerfile: Application/ConfigServer.Application.Mcp.Http/Dockerfile
+    environment:
+      CONFIG_SERVER_URL: http://api:8080
+      # Plain http to a non-loopback host is refused by default (the API key would travel unencrypted). Accepted here only
+      # because "api" is reached over this compose project's private network; never set it for a URL that crosses a network
+      # you do not control.
+      CONFIG_SERVER_MCP_ALLOW_INSECURE_URL: "true"
+      CONFIG_SERVER_API_KEY: ${MCP_API_KEY:?create an API key and export MCP_API_KEY}
+      CONFIG_SERVER_MCP_HTTP_TOKEN: ${MCP_HTTP_TOKEN:?export MCP_HTTP_TOKEN (at least 24 characters)}
+      CONFIG_SERVER_MCP_READ_ONLY: ${MCP_READ_ONLY:-false}
+      # DNS rebinding protection: Host (and Origin, when a browser sends one) must be in these lists; loopback is always
+      # allowed. "mcp:8080" is how other containers of this project reach the service; add the public host name (and the
+      # browser origin, if any) when a reverse proxy forwards its own Host header.
+      CONFIG_SERVER_MCP_HTTP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-mcp:8080}
+      CONFIG_SERVER_MCP_HTTP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8090:8080"
+    depends_on:
+      - api
+    restart: unless-stopped

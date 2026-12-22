@@ -82,9 +82,8 @@ namespace ConfigServer.Application.Api.Controllers
             return NoContent();
         }
 
-        /// <summary>Status of the environments the caller can read (API keys need all environments of the app).</summary>
+        /// <summary>Status of the environments the caller can read (API keys get the same filtered view as users).</summary>
         [HttpGet("api/apps/{app}/status")]
-        [RequireScope(ScopeRequirement.AllEnvironments, ApiKeysOnly = true)]
         public async Task<IActionResult> GetStatus(string app, CancellationToken cancellationToken)
         {
             if (!ConfigNames.IsValidAppName(app)) return BadRequest(Error("Invalid application name."));
@@ -100,9 +99,8 @@ namespace ConfigServer.Application.Api.Controllers
             return Ok(status with { Environments = status.Environments.Where(e => grants.Can(AccessPermission.Read, app, e.Name)).ToList() });
         }
 
-        /// <summary>Variables of the apps the caller can read; usages only count readable override files (API keys need environments ["*"]).</summary>
+        /// <summary>Variables of the apps the caller can read; usages only count readable override files (same for API keys and users).</summary>
         [HttpGet("api/variables")]
-        [RequireScope(ScopeRequirement.AllEnvironments, ApiKeysOnly = true)]
         public async Task<IActionResult> Index([FromQuery] string search = null, [FromQuery] string app = null, [FromQuery] string env = null,
             [FromQuery] bool declaredOnly = false, CancellationToken cancellationToken = default)
         {
@@ -116,7 +114,6 @@ namespace ConfigServer.Application.Api.Controllers
         }
 
         [HttpGet("api/variables/{*key}")]
-        [RequireScope(ScopeRequirement.AllEnvironments, ApiKeysOnly = true)]
         public async Task<IActionResult> GetOne(string key, CancellationToken cancellationToken)
         {
             var unavailable = EnsureReadable();

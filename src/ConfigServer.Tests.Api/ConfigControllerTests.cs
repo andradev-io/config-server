@@ -125,7 +125,7 @@ namespace ConfigServer.Tests.Api
         {
             var controller = new ConfigServer.Application.Api.Controllers.ConfigController(new FakeConfigSource());
 
-            var result = await controller.Get(application, environment, null, CancellationToken.None);
+            var result = await controller.Get(application, environment, null, false, CancellationToken.None);
 
             Assert.IsInstanceOfType<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>(result);
         }
