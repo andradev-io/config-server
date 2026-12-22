@@ -9,10 +9,13 @@ namespace ConfigServer.Application.Api.Audit
         /// <summary>IReadOnlyList&lt;string&gt; of "scope:key" (at most <see cref="MaxChanges"/>).</summary>
         public const string Changes = "audit.changes";
 
-        /// <summary>Short value-free text, e.g. <see cref="DryRun"/>.</summary>
+        /// <summary>Short value-free text: comma-separated flags, e.g. "dryRun,changesTruncated".</summary>
         public const string Detail = "audit.detail";
 
         public const string DryRun = "dryRun";
+
+        /// <summary>The request held more than <see cref="MaxChanges"/> changes; only the first ones are listed.</summary>
+        public const string ChangesTruncated = "changesTruncated";
 
         public const int MaxChanges = 50;
     }

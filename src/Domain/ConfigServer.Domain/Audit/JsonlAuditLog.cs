@@ -14,7 +14,9 @@ namespace ConfigServer.Domain.Audit
     /// (path, path.1 ... path.{maxFiles-1}, oldest dropped). Single process per file, in-process lock.
     /// Security: a line holds only the <see cref="AuditEntry"/> fields (who, route, app, environment, file, changed keys,
     /// outcome) and never configuration values, secrets, tokens or request bodies; nothing else is ever written.
-    /// <see cref="AppendAsync"/> never throws for I/O failures: the entry is dropped and <see cref="DroppedCount"/> grows.
+    /// <see cref="AppendAsync"/> never throws for I/O failures: the entry is dropped, <see cref="DroppedCount"/> grows and
+    /// the optional onError callback is told. A torn last line is terminated before the next entry is appended.
+    /// <see cref="QueryAsync"/> reads under the same lock as appends (no rotation mid-query) and skips unreadable files.
     /// </summary>
     public sealed class JsonlAuditLog : IAuditLog
     {
@@ -28,6 +30,8 @@ namespace ConfigServer.Domain.Audit
         };
 
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
+        private static readonly byte[] LineFeed = { (byte)'\n' };
 
         private readonly string _path;
         private readonly long _maxBytesPerFile;
@@ -67,15 +71,17 @@ namespace ConfigServer.Domain.Audit
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(_path));
                 RotateIfNeeded(line.Length);
+                // A torn last line (crash or full disk mid-write) must not swallow this entry: terminate it first.
+                var bytes = EndsWithLineFeedOrIsEmpty(_path) ? line : Prepend(LineFeed, line);
                 using var stream = new FileStream(_path, AppendOptions());
-                await stream.WriteAsync(line, CancellationToken.None).ConfigureAwait(false);
+                await stream.WriteAsync(bytes, CancellationToken.None).ConfigureAwait(false);
                 await stream.FlushAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                try { _onError?.Invoke(ex); } catch { /* the callback must not matter either */ }
                 // Audit failures (disk full, permissions, locked file) must never break the request: drop the entry.
                 Interlocked.Increment(ref _dropped);
+                try { _onError?.Invoke(ex); } catch { /* the callback must not matter either */ }
             }
             finally
             {
@@ -83,7 +89,7 @@ namespace ConfigServer.Domain.Audit
             }
         }
 
-        public Task<IReadOnlyList<AuditEntry>> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
+        public async Task<IReadOnlyList<AuditEntry>> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
         {
             if (query == null)
                 throw new ArgumentNullException(nameof(query));
@@ -91,22 +97,61 @@ namespace ConfigServer.Domain.Audit
             var limit = InMemoryAuditLog.ClampLimit(query.Limit);
             var result = new List<AuditEntry>(Math.Min(limit, 64));
 
-            for (var index = 0; index < _maxFiles && result.Count < limit; index++)
+            // Same gate as AppendAsync: a rotation cannot run between reading file N and N+1 (no duplicates, no file
+            // vanishing mid-open).
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var lines = ReadLines(FilePath(index));
-                for (var i = lines.Length - 1; i >= 0 && result.Count < limit; i--)
+                for (var index = 0; index < _maxFiles && result.Count < limit; index++)
                 {
-                    var entry = TryParse(lines[i]);
-                    if (entry != null && InMemoryAuditLog.Matches(query, entry))
-                        result.Add(entry);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var lines = ReadLines(FilePath(index));
+                    for (var i = lines.Length - 1; i >= 0 && result.Count < limit; i--)
+                    {
+                        var entry = TryParse(lines[i]);
+                        if (entry != null && InMemoryAuditLog.Matches(query, entry))
+                            result.Add(entry);
+                    }
                 }
             }
+            finally
+            {
+                _gate.Release();
+            }
 
-            return Task.FromResult<IReadOnlyList<AuditEntry>>(result);
+            return result;
         }
 
         private string FilePath(int index) => index == 0 ? _path : _path + "." + index;
+
+        /// <summary>True when the file is missing, empty or its last byte is LF.</summary>
+        private static bool EndsWithLineFeedOrIsEmpty(string path)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, SharedAccess);
+                if (stream.Length == 0)
+                    return true;
+                stream.Seek(-1, SeekOrigin.End);
+                return stream.ReadByte() == '\n';
+            }
+            catch (FileNotFoundException)
+            {
+                return true;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return true;
+            }
+        }
+
+        private static byte[] Prepend(byte[] head, byte[] tail)
+        {
+            var bytes = new byte[head.Length + tail.Length];
+            head.CopyTo(bytes, 0);
+            tail.CopyTo(bytes, head.Length);
+            return bytes;
+        }
 
         private void RotateIfNeeded(int incomingBytes)
         {
@@ -147,11 +192,13 @@ namespace ConfigServer.Domain.Audit
                 using var reader = new StreamReader(stream, Utf8NoBom, detectEncodingFromByteOrderMarks: true);
                 return reader.ReadToEnd().Split('\n');
             }
-            catch (FileNotFoundException)
+            // Missing (FileNotFound/DirectoryNotFound are IOExceptions), locked by another process, or a directory at the
+            // path: an unreadable file reads as empty so a query returns what can be read instead of failing.
+            catch (IOException)
             {
                 return Array.Empty<string>();
             }
-            catch (DirectoryNotFoundException)
+            catch (UnauthorizedAccessException)
             {
                 return Array.Empty<string>();
             }

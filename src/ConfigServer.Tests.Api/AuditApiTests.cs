@@ -96,7 +96,7 @@ namespace ConfigServer.Tests.Api
         }
 
         [TestMethod]
-        public async Task Bearer_user_mutation_records_oidc_name_without_key_id()
+        public async Task Bearer_user_mutation_records_oidc_name_and_subject()
         {
             Start();
             var token = _host.Token(new[] { "cfg-writers" });
@@ -107,7 +107,8 @@ namespace ConfigServer.Tests.Api
             var entry = _log.Entries.Single();
             Assert.AreEqual("Alice", entry.Actor);
             Assert.AreEqual("oidc", entry.Via);
-            Assert.IsNull(entry.ActorId);
+            Assert.AreEqual("user-1", entry.ActorId);
+            Assert.IsNull(entry.Target);
             Assert.AreEqual("DELETE", entry.Method);
             Assert.IsFalse(Serialized(_log.Entries).Contains(token), "token leaked");
         }
@@ -140,7 +141,7 @@ namespace ConfigServer.Tests.Api
         }
 
         [TestMethod]
-        public async Task Overrides_dry_run_is_recorded_with_detail_and_changes_are_capped()
+        public async Task Overrides_dry_run_is_recorded_with_detail_and_changes_are_capped_and_flagged()
         {
             Start();
             var secret = await CreateKey("ci-writer", "write");
@@ -150,7 +151,7 @@ namespace ConfigServer.Tests.Api
 
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
             var entry = _log.Entries.Single();
-            Assert.AreEqual("dryRun", entry.Detail);
+            Assert.AreEqual("dryRun,changesTruncated", entry.Detail);
             Assert.AreEqual("ok", entry.Outcome);
             Assert.AreEqual(AuditItems.MaxChanges, entry.Changes.Count);
             Assert.AreEqual("dev:k0", entry.Changes[0]);
@@ -323,6 +324,11 @@ namespace ConfigServer.Tests.Api
         public void Sanitizer_strips_control_characters_and_truncates()
         {
             Assert.AreEqual("abcd", AuditSanitizer.Clean("a\r\nb\u0000c\u2028\u0085d"));
+            // Format characters: bidi override/isolates, zero width space/joiner, BOM, a tag character (astral).
+            Assert.AreEqual("malloryadmin", AuditSanitizer.Clean("mallory\u202E\u2066\u2069\u200B\u200D\uFEFFadmin\U000E0041"));
+            Assert.AreEqual("a\uFFFDb", AuditSanitizer.Clean("a\uD800b"), "lone surrogate");
+            Assert.AreEqual("ab", AuditSanitizer.Clean("ab\U0001F600", 3), "a surrogate pair is never split at the cut");
+            Assert.AreEqual("ab\U0001F600", AuditSanitizer.Clean("ab\U0001F600", 4));
             Assert.IsNull(AuditSanitizer.Clean(null));
             Assert.IsNull(AuditSanitizer.Clean("\r\n"));
             Assert.AreEqual(AuditSanitizer.MaxLength, AuditSanitizer.Clean(new string('y', 1000)).Length);

@@ -29,8 +29,8 @@ namespace ConfigServer.Tests.Api
 {
     /// <summary>
     /// Adversarial tests of the audit trail with the real <see cref="JsonlAuditLog"/> (file in a temp directory, never the
-    /// source tree). Tests whose name starts with "DEFECT_" fail on purpose: they describe the expected behaviour and stay
-    /// red until the production code is fixed.
+    /// source tree). Tests that were named "DEFECT_" (failing on purpose until the production code was fixed) keep a
+    /// "Was DEFECT" description.
     /// </summary>
     [TestClass]
     public class AuditAdversarialTests
@@ -331,8 +331,8 @@ namespace ConfigServer.Tests.Api
         }
 
         [TestMethod]
-        [Description("DEFECT: Unicode format characters (bidi overrides, zero-width, isolates) survive AuditSanitizer and can disguise an actor or route value in a viewer.")]
-        public async Task DEFECT_bidi_override_and_zero_width_characters_are_removed_from_audited_text()
+        [Description("Was DEFECT: Unicode format characters (bidi overrides, zero-width, isolates) survive AuditSanitizer and can disguise an actor or route value in a viewer.")]
+        public async Task bidi_override_and_zero_width_characters_are_removed_from_audited_text()
         {
             Start();
             var token = _host.Token(new[] { "cfg-writers" }, claims: new Dictionary<string, object> { ["name"] = "mallory\u202Enimda\u200B\u2066" });
@@ -346,8 +346,8 @@ namespace ConfigServer.Tests.Api
         // ---------------------------------------------------------------- (3) file corruption
 
         [TestMethod]
-        [Description("DEFECT: after a torn last line (crash or full disk mid-write) the next entry is appended to it and lost for queries.")]
-        public async Task DEFECT_entry_written_after_a_torn_last_line_is_not_lost()
+        [Description("Was DEFECT: after a torn last line (crash or full disk mid-write) the next entry is appended to it and lost for queries.")]
+        public async Task entry_written_after_a_torn_last_line_is_not_lost()
         {
             Start();
             await Mutate("t1.json");
@@ -408,8 +408,8 @@ namespace ConfigServer.Tests.Api
         }
 
         [TestMethod]
-        [Description("DEFECT: when the audit path is not a readable file (here a directory), GET api/audit answers 500 instead of an empty list or a clear error.")]
-        public async Task DEFECT_audit_path_turned_into_a_directory_keeps_requests_and_the_endpoint_working()
+        [Description("Was DEFECT: when the audit path is not a readable file (here a directory), GET api/audit answers 500 instead of an empty list or a clear error.")]
+        public async Task audit_path_turned_into_a_directory_keeps_requests_and_the_endpoint_working()
         {
             Start();
             await Mutate("x1.json");
@@ -445,8 +445,8 @@ namespace ConfigServer.Tests.Api
         }
 
         [TestMethod]
-        [Description("DEFECT (seen on Windows): another process holding the file without sharing (backup, antivirus, an editor) turns GET api/audit into 500.")]
-        public async Task DEFECT_exclusively_locked_audit_file_keeps_the_endpoint_answering()
+        [Description("Was DEFECT (seen on Windows): another process holding the file without sharing (backup, antivirus, an editor) turns GET api/audit into 500.")]
+        public async Task exclusively_locked_audit_file_keeps_the_endpoint_answering()
         {
             Start();
             await Mutate("l1.json");
@@ -485,9 +485,9 @@ namespace ConfigServer.Tests.Api
         }
 
         [TestMethod]
-        [Description("DEFECT (Windows race, reproduced in about 1 of 3 runs with 100 writes, more often with 300): GET api/audit during a rotation "
+        [Description("Was DEFECT (Windows race, reproduced in about 1 of 3 runs with 100 writes, more often with 300): GET api/audit during a rotation "
             + "answers 500 UnauthorizedAccessException on audit.jsonl.N (file being deleted). Duplicates in one read are the same race (see the Domain test).")]
-        public async Task DEFECT_reads_during_rotation_never_answer_500()
+        public async Task reads_during_rotation_never_answer_500()
         {
             Start(new Dictionary<string, string> { ["Audit:MaxBytes"] = "1024", ["Audit:MaxFiles"] = "3" });
 
@@ -503,7 +503,7 @@ namespace ConfigServer.Tests.Api
         {
             Start(new Dictionary<string, string> { ["Audit:MaxBytes"] = "1024", ["Audit:MaxFiles"] = "3" });
 
-            // Failed reads are covered by DEFECT_reads_during_rotation_never_answer_500.
+            // Failed reads are covered by reads_during_rotation_never_answer_500.
             var (writes, _) = await MutateWhileReading(100);
 
             Assert.IsTrue(writes.All(w => w.StatusCode == HttpStatusCode.Created), string.Join(",", writes.Select(w => (int)w.StatusCode).Distinct()));
@@ -520,8 +520,8 @@ namespace ConfigServer.Tests.Api
         }
 
         [TestMethod]
-        [Description("DEFECT (design): unauthenticated requests share the rotation budget with real entries, so anyone can push the trail out of retention.")]
-        public async Task DEFECT_anonymous_flood_cannot_evict_an_authenticated_mutation_from_the_trail()
+        [Description("Was DEFECT (design): unauthenticated requests share the rotation budget with real entries, so anyone can push the trail out of retention.")]
+        public async Task anonymous_flood_cannot_evict_an_authenticated_mutation_from_the_trail()
         {
             Start(new Dictionary<string, string> { ["Audit:MaxBytes"] = "1024", ["Audit:MaxFiles"] = "3" });
             await Mutate("evidence.json");
@@ -604,7 +604,7 @@ namespace ConfigServer.Tests.Api
                 ("?limit=1e3", 400, null, null),
                 ("?limit=2147483648", 400, null, null),
                 ("?limit=0x10", 400, null, null),
-                ("?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z", 200, null, 0),
+                ("?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z", 400, null, null),
                 ("?from=0001-01-01T00:00:00%2B14:00", null, null, null),
                 ("?to=9999-12-31T23:59:59-14:00", null, null, null),
                 ("?from=99999-01-01", 400, null, null),
@@ -653,7 +653,6 @@ namespace ConfigServer.Tests.Api
                 ("delete default while overrides exist", () => Send(HttpMethod.Delete, "/api/apps/web/files/default.json", bearer: admin)),
                 ("delete missing file", () => Send(HttpMethod.Delete, "/api/apps/web/files/nope.json", bearer: admin)),
                 ("oversized body", () => Send(HttpMethod.Put, "/api/apps/web/files/dev.json", bearer: admin, json: "{\"content\":\"" + new string('a', 2_100_000) + "\"}")),
-                ("unknown route POST", () => Send(HttpMethod.Post, "/api/nope", bearer: admin, json: "{}")),
                 ("method not allowed", () => Send(HttpMethod.Post, "/config/web/dev", bearer: admin, json: "{}")),
                 ("anonymous DELETE", () => Send(HttpMethod.Delete, "/api/apps/web/files/dev.json")),
                 ("reader PUT", () => Send(HttpMethod.Put, "/api/apps/web/files/dev.json", bearer: _host.Token(new[] { "cfg-readers" }), json: "{\"content\":\"{}\"}")),
@@ -675,6 +674,20 @@ namespace ConfigServer.Tests.Api
                 if (outcome != AuditMiddleware.OutcomeOf(status)) failures.Add($"{c.Name}: outcome {outcome} for {status}");
             }
             Assert.IsEmpty(failures, string.Join("\n", failures) + "\nobserved:\n" + string.Join("\n", observed));
+        }
+
+        [TestMethod]
+        public async Task Requests_that_match_no_endpoint_are_never_recorded()
+        {
+            Start();
+
+            var authenticated = await Send(HttpMethod.Post, "/api/nope", bearer: Admin, json: "{}");
+            var anonymous = await Send(HttpMethod.Delete, "/no-such-endpoint");
+
+            Assert.AreEqual(HttpStatusCode.NotFound, authenticated.StatusCode);
+            // The fallback (read) policy also covers unmatched URLs, so the anonymous one answers 401: still not recorded.
+            Assert.AreEqual(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+            Assert.IsEmpty(await AuditEntries());
         }
 
         [TestMethod]
@@ -812,8 +825,8 @@ namespace ConfigServer.Tests.Api
         }
 
         [TestMethod]
-        [Description("DEFECT: Audit:MaxBytes below 1024 starts the host; every append then fails in the lazy factory (only warnings) and GET api/audit answers 500.")]
-        public async Task DEFECT_too_small_MaxBytes_fails_startup_instead_of_silently_disabling_the_audit()
+        [Description("Was DEFECT: Audit:MaxBytes below 1024 starts the host; every append then fails in the lazy factory (only warnings) and GET api/audit answers 500.")]
+        public async Task too_small_MaxBytes_fails_startup_instead_of_silently_disabling_the_audit()
         {
             try
             {
@@ -833,8 +846,8 @@ namespace ConfigServer.Tests.Api
         [TestMethod]
         [DataRow("ApiKeys:StorePath", "api-keys.json")]
         [DataRow("Auth:Local:UsersPath", "users.json")]
-        [Description("DEFECT: Audit:Path may point at a credential store file; the JSON lines then corrupt it (the stores fail closed).")]
-        public async Task DEFECT_audit_path_equal_to_a_credential_store_fails_startup(string setting, string fileName)
+        [Description("Was DEFECT: Audit:Path may point at a credential store file; the JSON lines then corrupt it (the stores fail closed).")]
+        public async Task audit_path_equal_to_a_credential_store_fails_startup(string setting, string fileName)
         {
             const string password = "ADMIN-PASSWORD-x9-long";
             LocalAuditHost local;
@@ -882,8 +895,8 @@ namespace ConfigServer.Tests.Api
         }
 
         [TestMethod]
-        [Description("DEFECT: the actor is the display name only; two OIDC users with the same 'name' (users can often edit it in the IdP) are indistinguishable.")]
-        public async Task DEFECT_users_sharing_a_display_name_are_distinguishable_in_the_audit()
+        [Description("Was DEFECT: the actor is the display name only; two OIDC users with the same 'name' (users can often edit it in the IdP) are indistinguishable.")]
+        public async Task users_sharing_a_display_name_are_distinguishable_in_the_audit()
         {
             Start();
             var alice = _host.Token(new[] { "cfg-writers" }, claims: new Dictionary<string, object> { ["sub"] = "user-alice", ["name"] = "Alice" });
@@ -900,8 +913,8 @@ namespace ConfigServer.Tests.Api
         }
 
         [TestMethod]
-        [Description("DEFECT: only app/application/environment/fileName route values are kept, so key revocation, user and environment management record no target.")]
-        public async Task DEFECT_key_revocation_and_environment_changes_record_their_target()
+        [Description("Was DEFECT: only app/application/environment/fileName route values are kept, so key revocation, user and environment management record no target.")]
+        public async Task key_revocation_and_environment_changes_record_their_target()
         {
             Start();
             var manager = _host.Factory.Services.GetRequiredService<ApiKeyManager>();
@@ -915,8 +928,8 @@ namespace ConfigServer.Tests.Api
             var revoke = entries.Single(e => Text(e, "method") == "DELETE" && Text(e, "action") == "api/keys/{id}");
             var env = entries.Single(e => Text(e, "method") == "DELETE" && Text(e, "action") == "api/environments/{name}");
             var failures = new List<string>();
-            if (!revoke.GetRawText().Contains(issued.Key.Id, StringComparison.Ordinal)) failures.Add("key revocation without key id: " + revoke.GetRawText());
-            if (!env.GetRawText().Contains("\"dev\"", StringComparison.Ordinal)) failures.Add("environment delete without its name: " + env.GetRawText());
+            if (Text(revoke, "target") != "id=" + issued.Key.Id) failures.Add("key revocation without key id: " + revoke.GetRawText());
+            if (Text(env, "target") != "name=dev") failures.Add("environment delete without its name: " + env.GetRawText());
             Assert.IsEmpty(failures, string.Join("\n", failures));
         }
 

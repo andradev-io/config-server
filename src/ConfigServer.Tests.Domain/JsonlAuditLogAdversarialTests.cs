@@ -13,8 +13,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace ConfigServer.Tests.Domain
 {
     /// <summary>
-    /// Adversarial tests of <see cref="JsonlAuditLog"/>. Tests whose name starts with "DEFECT_" fail on purpose until the
-    /// production code is fixed.
+    /// Adversarial tests of <see cref="JsonlAuditLog"/>. Tests with a "Regression" description guard defects that were found
+    /// by these tests and fixed.
     /// </summary>
     [TestClass]
     public class JsonlAuditLogAdversarialTests
@@ -52,8 +52,8 @@ namespace ConfigServer.Tests.Domain
         }
 
         [TestMethod]
-        [Description("DEFECT: a torn last line (crash or full disk mid-write) swallows the next entry: it is appended to the same line.")]
-        public async Task DEFECT_append_after_a_torn_last_line_keeps_the_new_entry()
+        [Description("Regression: a torn last line (crash or full disk mid-write) swallowed the next entry by appending it to the same line.")]
+        public async Task Append_after_a_torn_last_line_keeps_the_new_entry()
         {
             var log = new JsonlAuditLog(_path);
             await log.AppendAsync(Fixed(0));
@@ -66,8 +66,8 @@ namespace ConfigServer.Tests.Domain
         }
 
         [TestMethod]
-        [Description("DEFECT: QueryAsync only tolerates missing files; a directory at the path throws UnauthorizedAccessException (500 in the API).")]
-        public async Task DEFECT_query_when_the_path_is_a_directory_returns_empty_instead_of_throwing()
+        [Description("Regression: QueryAsync only tolerated missing files; a directory at the path threw UnauthorizedAccessException (500 in the API).")]
+        public async Task Query_when_the_path_is_a_directory_returns_empty_instead_of_throwing()
         {
             Directory.CreateDirectory(_path);
             var log = new JsonlAuditLog(_path);
@@ -82,8 +82,8 @@ namespace ConfigServer.Tests.Domain
         }
 
         [TestMethod]
-        [Description("DEFECT (Windows; on Unix FileShare.None is advisory): a file held without sharing by another process makes QueryAsync throw IOException.")]
-        public async Task DEFECT_query_while_another_process_locks_the_file_does_not_throw()
+        [Description("Regression (Windows; on Unix FileShare.None is advisory): a file held without sharing by another process made QueryAsync throw IOException.")]
+        public async Task Query_while_another_process_locks_the_file_does_not_throw()
         {
             var log = new JsonlAuditLog(_path);
             await log.AppendAsync(Fixed(0));
@@ -151,9 +151,9 @@ namespace ConfigServer.Tests.Domain
         }
 
         [TestMethod]
-        [Description("DEFECT (race, probabilistic but reproduced on every run here): QueryAsync reads the files without the lock, so a rotation between "
-            + "reading file N and N+1 returns the same entries twice; on Windows opening a file that rotation is deleting also throws UnauthorizedAccessException.")]
-        public async Task DEFECT_queries_during_rotation_never_throw_or_return_the_same_entry_twice()
+        [Description("Regression (race, reproduced on every run before the fix): QueryAsync read the files without the lock, so a rotation between "
+            + "reading file N and N+1 returned the same entries twice; on Windows opening a file that rotation was deleting also threw UnauthorizedAccessException.")]
+        public async Task Queries_during_rotation_never_throw_or_return_the_same_entry_twice()
         {
             var log = new JsonlAuditLog(_path, maxBytesPerFile: 1024, maxFiles: 3);
 
@@ -168,7 +168,7 @@ namespace ConfigServer.Tests.Domain
             const int total = 400;
             var log = new JsonlAuditLog(_path, maxBytesPerFile: 1024, maxFiles: 3);
 
-            // Reader failures are covered by DEFECT_queries_during_rotation_never_throw_or_return_the_same_entry_twice.
+            // Reader failures are covered by Queries_during_rotation_never_throw_or_return_the_same_entry_twice.
             await AppendWhileQuerying(log, total, reportDuplicates: false);
 
             Assert.AreEqual(0L, log.DroppedCount, "entries dropped while readers held the files open");
@@ -217,6 +217,76 @@ namespace ConfigServer.Tests.Domain
 
             Assert.AreEqual(0L, log.DroppedCount, "rotation failed while the oldest file was open for reading");
             Assert.AreEqual("n059", (await log.QueryAsync(new AuditQuery { Limit = 1 })).Single().Detail);
+        }
+
+        [TestMethod]
+        public async Task Torn_last_line_followed_by_a_rotation_starts_the_new_file_without_a_blank_line()
+        {
+            var log = new JsonlAuditLog(_path, maxBytesPerFile: 1024, maxFiles: 2);
+            File.WriteAllText(_path, "{\"at\":\"2026-01-02T03:04:05+00:00\",\"detail\":\"" + new string('x', 1000));
+
+            await log.AppendAsync(Fixed(0));
+
+            Assert.AreEqual(0L, log.DroppedCount);
+            var current = File.ReadAllText(_path);
+            Assert.StartsWith("{", current, "the rotated-in file is empty, so no separator is written first");
+            Assert.HasCount(1, current.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+            Assert.EndsWith("x", File.ReadAllText(_path + ".1"), "the rotated torn file is left as is");
+            CollectionAssert.AreEqual(new[] { "n000" }, (await log.QueryAsync(new AuditQuery())).Select(e => e.Detail).ToArray());
+        }
+
+        [TestMethod]
+        public async Task Failed_append_calls_onError_with_the_exception()
+        {
+            Directory.CreateDirectory(_path);
+            var errors = new ConcurrentBag<Exception>();
+            var log = new JsonlAuditLog(_path, onError: errors.Add);
+
+            await log.AppendAsync(Fixed(0));
+
+            Assert.AreEqual(1L, log.DroppedCount);
+            Assert.HasCount(1, errors);
+            Assert.IsNotNull(errors.Single());
+        }
+
+        [TestMethod]
+        public async Task An_exception_thrown_by_onError_does_not_escape_AppendAsync()
+        {
+            Directory.CreateDirectory(_path);
+            var calls = 0;
+            var log = new JsonlAuditLog(_path, onError: _ => { calls++; throw new InvalidOperationException("callback failure"); });
+
+            var error = await Capture(() => log.AppendAsync(Fixed(0)));
+            var second = await Capture(() => log.AppendAsync(Fixed(1)));
+
+            Assert.IsNull(error, $"AppendAsync threw {error?.GetType().Name}: {error?.Message}");
+            Assert.IsNull(second, "the gate is released after a throwing callback");
+            Assert.AreEqual(2, calls);
+            Assert.AreEqual(2L, log.DroppedCount);
+        }
+
+        [TestMethod]
+        public async Task Successful_append_does_not_call_onError()
+        {
+            var calls = 0;
+            var log = new JsonlAuditLog(_path, onError: _ => calls++);
+
+            await log.AppendAsync(Fixed(0));
+
+            Assert.AreEqual(0, calls);
+            Assert.AreEqual(0L, log.DroppedCount);
+        }
+
+        [TestMethod]
+        public async Task Query_honours_cancellation_while_waiting_for_the_lock()
+        {
+            var log = new JsonlAuditLog(_path);
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            var error = await Capture(() => log.QueryAsync(new AuditQuery(), cts.Token));
+
+            Assert.IsInstanceOfType<OperationCanceledException>(error);
         }
     }
 }

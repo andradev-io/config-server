@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -97,7 +98,7 @@ namespace ConfigServer.Application.Api.Authentication
         /// <summary>Users file (Auth:Local:UsersPath) and token service; the file must not be inside the config source.</summary>
         private static void AddLocalUsers(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment, LocalAuthOptions local)
         {
-            var contentRoot = environment?.ContentRootPath ?? Directory.GetCurrentDirectory();
+            var contentRoot = ContentRoot(environment);
             var usersPath = Path.GetFullPath(local.UsersPath, contentRoot);
             var keyPath = Path.GetFullPath(local.SigningKeyPath, contentRoot);
             var configPath = configuration[ConfigSourceServiceCollectionExtensions.PathKey];
@@ -143,9 +144,7 @@ namespace ConfigServer.Application.Api.Authentication
         /// </summary>
         private static void AddApiKeys(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
         {
-            var configured = configuration[ApiKeyStorePathKey];
-            var storePath = Path.GetFullPath(string.IsNullOrWhiteSpace(configured) ? DefaultApiKeyStorePath : configured,
-                environment?.ContentRootPath ?? Directory.GetCurrentDirectory());
+            var storePath = ApiKeyStorePath(configuration, environment);
             EnsureOutside(storePath, configuration[ConfigSourceServiceCollectionExtensions.PathKey], ConfigSourceServiceCollectionExtensions.PathKey, ApiKeyStorePathKey);
 
             services.TryAddSingleton(TimeProvider.System);
@@ -156,6 +155,31 @@ namespace ConfigServer.Application.Api.Authentication
             });
             services.TryAddSingleton(sp => new ApiKeyManager(sp.GetRequiredService<IApiKeyStore>(), sp.GetRequiredService<TimeProvider>()));
         }
+
+        /// <summary>Full path of the API key store file ("ApiKeys:StorePath", relative to the content root).</summary>
+        internal static string ApiKeyStorePath(IConfiguration configuration, IHostEnvironment environment)
+        {
+            var configured = configuration[ApiKeyStorePathKey];
+            return Path.GetFullPath(string.IsNullOrWhiteSpace(configured) ? DefaultApiKeyStorePath : configured, ContentRoot(environment));
+        }
+
+        /// <summary>
+        /// Full paths of the credential files the server may write, with their setting names: the API key store and the
+        /// Auth:Local users file and signing key file (listed whatever the mode: a later switch to Local would use them).
+        /// </summary>
+        internal static IReadOnlyList<(string Setting, string Path)> CredentialFilePaths(IConfiguration configuration, IHostEnvironment environment)
+        {
+            var local = AuthOptions.Load(configuration).Local ?? new LocalAuthOptions();
+            var contentRoot = ContentRoot(environment);
+            return new List<(string, string)>
+            {
+                (ApiKeyStorePathKey, ApiKeyStorePath(configuration, environment)),
+                ("Auth:Local:UsersPath", Path.GetFullPath(local.UsersPath ?? LocalAuthOptions.DefaultUsersPath, contentRoot)),
+                ("Auth:Local:SigningKeyPath", Path.GetFullPath(local.SigningKeyPath ?? LocalAuthOptions.DefaultSigningKeyPath, contentRoot))
+            };
+        }
+
+        private static string ContentRoot(IHostEnvironment environment) => environment?.ContentRootPath ?? Directory.GetCurrentDirectory();
 
         /// <summary>Throws when <paramref name="storePath"/> is inside <paramref name="configRoot"/> (no-op when the root is empty). Also used by the audit log.</summary>
         internal static void EnsureOutside(string storePath, string configRoot, string label, string setting)

@@ -175,17 +175,22 @@ namespace ConfigServer.Application.Api.Controllers
 
         /// <summary>
         /// Tells the audit entry which variables the request targets, as "scope:key" (keys and scopes only, never values;
-        /// at most <see cref="AuditItems.MaxChanges"/>), and marks dry runs. Set before the scope check so denied attempts
-        /// show what they tried to change.
+        /// at most <see cref="AuditItems.MaxChanges"/>), and marks dry runs and truncated lists. Set before the scope check so
+        /// denied attempts show what they tried to change.
         /// </summary>
         private void RecordAuditDetails(IEnumerable<OverrideChange> changes, bool dryRun)
         {
-            HttpContext.Items[AuditItems.Changes] = changes
+            var listed = changes
                 .Where(c => c != null)
                 .Select(c => (string.IsNullOrEmpty(c.Scope) ? OverridesGrid.DefaultScope : c.Scope) + ":" + c.Key)
-                .Take(AuditItems.MaxChanges)
+                .Take(AuditItems.MaxChanges + 1)
                 .ToList();
-            if (dryRun) HttpContext.Items[AuditItems.Detail] = AuditItems.DryRun;
+            var truncated = listed.Count > AuditItems.MaxChanges;
+            HttpContext.Items[AuditItems.Changes] = truncated ? listed.Take(AuditItems.MaxChanges).ToList() : listed;
+            var flags = new List<string>(2);
+            if (dryRun) flags.Add(AuditItems.DryRun);
+            if (truncated) flags.Add(AuditItems.ChangesTruncated);
+            if (flags.Count > 0) HttpContext.Items[AuditItems.Detail] = string.Join(",", flags);
         }
 
         /// <summary>Environment names (declared + inferred from override files of all apps), in catalog order.</summary>
