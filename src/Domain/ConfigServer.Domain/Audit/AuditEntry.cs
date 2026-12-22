@@ -17,7 +17,10 @@ namespace ConfigServer.Domain.Audit
         /// <summary>none | oidc | local | apikey, or null when unauthenticated.</summary>
         public string Via { get; init; }
 
-        /// <summary>API key id when the caller used a key; otherwise null. Never the key itself or its prefix secret part.</summary>
+        /// <summary>
+        /// Stable id of the caller: the API key id, the OIDC subject ("sub") or the local username; null when unauthenticated.
+        /// Never a key, token or password. Display names (Actor) are not unique; this is.
+        /// </summary>
         public string ActorId { get; init; }
 
         public string Ip { get; init; }
@@ -33,6 +36,9 @@ namespace ConfigServer.Domain.Audit
         public string App { get; init; }
         public string Environment { get; init; }
         public string File { get; init; }
+
+        /// <summary>What a management action was aimed at: the id/name/username/type route values (a key id, an environment, a user...). Null when none.</summary>
+        public string Target { get; init; }
 
         public int Status { get; init; }
 

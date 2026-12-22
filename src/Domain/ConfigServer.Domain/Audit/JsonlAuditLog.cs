@@ -34,9 +34,11 @@ namespace ConfigServer.Domain.Audit
         private readonly int _maxFiles;
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
         private long _dropped;
+        private readonly Action<Exception> _onError;
 
-        public JsonlAuditLog(string path, long maxBytesPerFile = 10 * 1024 * 1024, int maxFiles = 5)
+        public JsonlAuditLog(string path, long maxBytesPerFile = 10 * 1024 * 1024, int maxFiles = 5, Action<Exception> onError = null)
         {
+            _onError = onError;
             if (string.IsNullOrWhiteSpace(path))
                 throw new ArgumentException("An audit log path is required.", nameof(path));
             if (maxBytesPerFile < 1024)
@@ -69,8 +71,9 @@ namespace ConfigServer.Domain.Audit
                 await stream.WriteAsync(line, CancellationToken.None).ConfigureAwait(false);
                 await stream.FlushAsync(CancellationToken.None).ConfigureAwait(false);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                try { _onError?.Invoke(ex); } catch { /* the callback must not matter either */ }
                 // Audit failures (disk full, permissions, locked file) must never break the request: drop the entry.
                 Interlocked.Increment(ref _dropped);
             }
