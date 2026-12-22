@@ -123,6 +123,16 @@ namespace ConfigServer.Tests.Api
             return request;
         }
 
+        /// <summary>Creates an API key through the admin endpoint (as an admin user) and returns its id and one-time secret.</summary>
+        public async System.Threading.Tasks.Task<(string Id, string Secret)> CreateKeyAsync(string name, string[] apps = null, string[] environments = null, string permission = "read")
+        {
+            var body = JsonSerializer.Serialize(new { name, apps, environments, permission });
+            var response = await Client.SendAsync(Request(HttpMethod.Post, "/api/keys", bearer: Token(new[] { "cfg-admins" }), json: body));
+            response.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return (doc.RootElement.GetProperty("key").GetProperty("id").GetString(), doc.RootElement.GetProperty("secret").GetString());
+        }
+
         public void Dispose()
         {
             Client.Dispose();

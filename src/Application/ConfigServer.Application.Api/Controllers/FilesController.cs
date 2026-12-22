@@ -6,6 +6,8 @@ using ConfigServer.Application.Api.Authentication;
 using ConfigServer.Application.Api.Configuration;
 using ConfigServer.Domain.Configuration;
 using ConfigServer.Domain.Configuration.Formats;
+using ConfigServer.Domain.Configuration.Management;
+using System.Collections.Generic;
 using ConfigServer.Domain.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -31,12 +33,15 @@ namespace ConfigServer.Application.Api.Controllers
     {
         private readonly IConfigStore _store;
         private readonly IConfiguration _configuration;
+        private readonly IConfigCatalog _catalog;
 
-        // IConfigStore is optional: sources without write support (Git) do not register it.
-        public FilesController(IConfiguration configuration, IConfigStore store = null)
+        // IConfigStore is optional: sources without write support (Git) do not register it. IConfigCatalog is only used to
+        // read the declared secrets for maskSecrets.
+        public FilesController(IConfiguration configuration, IConfigStore store = null, IConfigCatalog catalog = null)
         {
             _configuration = configuration;
             _store = store;
+            _catalog = catalog;
         }
 
         [HttpGet]
@@ -65,7 +70,7 @@ namespace ConfigServer.Application.Api.Controllers
         }
 
         [HttpGet("{app}/files/{fileName}")]
-        public async Task<IActionResult> GetFile(string app, string fileName, CancellationToken cancellationToken)
+        public async Task<IActionResult> GetFile(string app, string fileName, [FromQuery] bool maskSecrets = false, CancellationToken cancellationToken = default)
         {
             var invalid = ValidateNames(app, fileName);
             if (invalid != null) return invalid;
@@ -73,6 +78,21 @@ namespace ConfigServer.Application.Api.Controllers
 
             var content = await _store.ReadAsync(app, fileName, cancellationToken);
             if (content == null) return NotFound(Error("File not found."));
+            if (maskSecrets)
+            {
+                // Parsed, masked and re-rendered in the file's own format (comments are lost). Text that does not parse is
+                // refused rather than returned unmasked.
+                try
+                {
+                    content = SecretMasker.MaskText(ConfigFormatExtensions.FromFileName(fileName).Value, content, await DeclaredSecretsAsync(app, cancellationToken), out var maskedKeys);
+                    Response.Headers[MaskedKeysHeader.Name] = MaskedKeysHeader.Format(maskedKeys);
+                    Response.Headers[MaskedKeysHeader.CountName] = maskedKeys.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+                catch (ConfigFormatException ex)
+                {
+                    return BadRequest(new { error = "The file cannot be masked because it does not parse: " + ex.Message, line = ex.Line, column = ex.Column });
+                }
+            }
             return Content(content, "text/plain");
         }
 
@@ -124,6 +144,20 @@ namespace ConfigServer.Application.Api.Controllers
                     return NotFound(Error("File not found."));
                 default:
                     return Conflict(Error("The default file cannot be deleted while override files exist."));
+            }
+        }
+
+        private async Task<IReadOnlyList<string>> DeclaredSecretsAsync(string app, CancellationToken cancellationToken)
+        {
+            if (_catalog == null) return Array.Empty<string>();
+            try
+            {
+                return (await ConfigCatalogReader.ReadVariablesAsync(_catalog, app, cancellationToken))
+                    .Where(v => v.Secret && !string.IsNullOrWhiteSpace(v.Key)).Select(v => v.Key).ToList();
+            }
+            catch (ConfigFormatException)
+            {
+                return Array.Empty<string>();
             }
         }
 

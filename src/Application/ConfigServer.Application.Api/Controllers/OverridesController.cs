@@ -45,10 +45,9 @@ namespace ConfigServer.Application.Api.Controllers
         /// <summary>
         /// The grid limited to the environments the caller can read; the "default" scope (column and values) only when the
         /// caller can read every environment of the app. Effective values of readable environments still say when they come
-        /// from the default. API keys need all environments (403 otherwise).
+        /// from the default. API keys get the same filtered view as users.
         /// </summary>
         [HttpGet("api/apps/{app}/overrides")]
-        [RequireScope(ScopeRequirement.AllEnvironments, ApiKeysOnly = true)]
         public async Task<IActionResult> Get(string app, CancellationToken cancellationToken)
         {
             if (!ConfigNames.IsValidAppName(app)) return BadRequest(Error("Invalid application name."));

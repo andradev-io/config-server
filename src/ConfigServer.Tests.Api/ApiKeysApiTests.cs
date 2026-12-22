@@ -187,10 +187,14 @@ namespace ConfigServer.Tests.Api
             Assert.AreEqual(HttpStatusCode.Forbidden, (await WithKey(key, HttpMethod.Get, "/api/apps/web/files/dev.json")).StatusCode);
             Assert.AreEqual(HttpStatusCode.OK, (await WithKey(key, HttpMethod.Get, "/api/apps/web/files/default.json")).StatusCode);
             Assert.AreEqual(HttpStatusCode.OK, (await WithKey(key, HttpMethod.Get, "/api/apps/web/variables")).StatusCode);
-            // Endpoints spanning every environment need environments ["*"].
-            Assert.AreEqual(HttpStatusCode.Forbidden, (await WithKey(key, HttpMethod.Get, "/api/apps/web/overrides")).StatusCode);
-            Assert.AreEqual(HttpStatusCode.Forbidden, (await WithKey(key, HttpMethod.Get, "/api/apps/web/status")).StatusCode);
-            Assert.AreEqual(HttpStatusCode.Forbidden, (await WithKey(key, HttpMethod.Get, "/api/variables")).StatusCode);
+            // Endpoints spanning every environment return a view filtered to the key's environments (same as for users).
+            using (var grid = await ReadJson(await WithKey(key, HttpMethod.Get, "/api/apps/web/overrides")))
+                CollectionAssert.AreEqual(new[] { "prod" }, grid.RootElement.GetProperty("scopes").EnumerateArray().Select(x => x.GetString()).ToArray());
+            using (var status = await ReadJson(await WithKey(key, HttpMethod.Get, "/api/apps/web/status")))
+                CollectionAssert.AreEqual(new[] { "prod" }, status.RootElement.GetProperty("environments").EnumerateArray().Select(x => x.GetProperty("name").GetString()).ToArray());
+            Assert.AreEqual(HttpStatusCode.OK, (await WithKey(key, HttpMethod.Get, "/api/variables")).StatusCode);
+            Assert.AreEqual(HttpStatusCode.Forbidden, (await WithKey(key, HttpMethod.Get, "/api/apps/api/overrides")).StatusCode);
+            Assert.AreEqual(HttpStatusCode.Forbidden, (await WithKey(key, HttpMethod.Get, "/api/apps/api/status")).StatusCode);
 
             CollectionAssert.AreEqual(new[] { "web" }, await Strings(key, "/api/apps", null));
             CollectionAssert.AreEqual(new[] { "prod" }, await Strings(key, "/api/environments", "name"));

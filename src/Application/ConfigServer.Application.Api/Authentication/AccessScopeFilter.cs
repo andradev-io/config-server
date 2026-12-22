@@ -26,11 +26,6 @@ namespace ConfigServer.Application.Api.Authentication
         public RequireScopeAttribute(ScopeRequirement requirement) => Requirement = requirement;
 
         public ScopeRequirement Requirement { get; }
-
-        /// <summary>
-        /// Only API keys must meet it (their historical contract); users get a view filtered to their environments instead.
-        /// </summary>
-        public bool ApiKeysOnly { get; set; }
     }
 
     /// <summary>
@@ -52,7 +47,7 @@ namespace ConfigServer.Application.Api.Authentication
             if (permission == AccessPermission.Admin) return;
 
             var user = context.HttpContext.User;
-            var denied = Check(context, ConfigPrincipal.Grants(user), permission, ConfigPrincipal.IsApiKey(user));
+            var denied = Check(context, ConfigPrincipal.Grants(user), permission);
             if (denied != null)
                 context.Result = new ObjectResult(new { error = denied }) { StatusCode = StatusCodes.Status403Forbidden };
         }
@@ -64,7 +59,7 @@ namespace ConfigServer.Application.Api.Authentication
             return policies.Contains(ConfigPolicies.Write) ? AccessPermission.Write : AccessPermission.Read;
         }
 
-        private static string Check(AuthorizationFilterContext context, AccessGrants grants, AccessPermission permission, bool isApiKey)
+        private static string Check(AuthorizationFilterContext context, AccessGrants grants, AccessPermission permission)
         {
             var values = context.RouteData.Values;
             var app = Route(values, "app") ?? Route(values, "application");
@@ -94,13 +89,10 @@ namespace ConfigServer.Application.Api.Authentication
 
             foreach (var requirement in context.ActionDescriptor.EndpointMetadata.OfType<RequireScopeAttribute>())
             {
-                if (requirement.ApiKeysOnly && !isApiKey) continue;
                 if (requirement.Requirement == ScopeRequirement.Global && !grants.HasGlobal(permission))
                     return $"This operation changes server-wide state; it needs {verb} access to every application and environment.";
                 if (requirement.Requirement == ScopeRequirement.AllEnvironments && !CoversAllEnvironments(grants, permission, app))
-                    return isApiKey && requirement.ApiKeysOnly
-                        ? "This endpoint spans every environment of an app; it needs an API key with environments [\"*\"]."
-                        : $"This operation spans every environment; it needs {verb} access to all environments of '{app ?? "*"}'.";
+                    return $"This operation spans every environment; it needs {verb} access to all environments of '{app ?? "*"}'.";
             }
             return null;
         }
