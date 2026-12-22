@@ -35,6 +35,7 @@ internal sealed class McpHarness : IAsyncDisposable
     public string ApiKey { get; private set; } = "";
     public McpOptions Options { get; private set; } = null!;
     public List<string> LogLines { get; } = [];
+    public List<ElicitRequestParams> ElicitRequests { get; } = [];
 
     private McpHarness()
     {
@@ -73,7 +74,8 @@ internal sealed class McpHarness : IAsyncDisposable
     /// <param name="apps">Key scope; null = all.</param>
     /// <param name="environments">Key scope; null = all.</param>
     public static async Task<McpHarness> StartAsync(string[]? apps = null, string[]? environments = null, string permission = "read",
-        bool readOnlyOptOut = false, Action<McpOptions>? unused = null, int maxBytes = 65536, int callsPerHour = 200, bool noConfirm = false)
+        bool readOnlyOptOut = false, int maxBytes = 65536, int callsPerHour = 200, bool noConfirm = false,
+        Func<ElicitRequestParams, ElicitResult>? elicit = null)
     {
         var h = new McpHarness();
         var admin = h.Api.CreateClient();
@@ -104,7 +106,20 @@ internal sealed class McpHarness : IAsyncDisposable
             .WithStreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream());
         h.Host = builder.Build();
         await h.Host.StartAsync();
-        h.Client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()));
+        var clientOptions = new McpClientOptions();
+        if (elicit is not null)
+        {
+            clientOptions.Capabilities = new ClientCapabilities { Elicitation = new ElicitationCapability { Form = new FormElicitationCapability() } };
+            clientOptions.Handlers = new McpClientHandlers
+            {
+                ElicitationHandler = (request, _) =>
+                {
+                    h.ElicitRequests.Add(request!);
+                    return ValueTask.FromResult(elicit(request!));
+                },
+            };
+        }
+        h.Client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()), clientOptions);
         return h;
     }
 

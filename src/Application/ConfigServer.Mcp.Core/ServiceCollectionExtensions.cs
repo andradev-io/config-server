@@ -25,10 +25,12 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient<ConfigServerClient>(http => ConfigServerClient.Configure(http, options, Version))
             .ConfigurePrimaryHttpMessageHandler(primaryHandler ?? (() => new HttpClientHandler { AllowAutoRedirect = false }));
 
+        services.AddSingleton<PlanStore>();
         var builder = services.AddMcpServer(o => o.ServerInfo = new() { Name = "config-server", Version = Version })
             .WithTools<Tools.ReadTools>()
             .WithResources<Resources>()
             .WithPrompts<Prompts>();
+        if (writeTools) builder.WithTools<Tools.WriteTools>();
         return builder;
     }
 
