@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using ConfigServer.Application.Api.Audit;
 using ConfigServer.Application.Api.Authentication;
 using ConfigServer.Domain.Configuration;
 using ConfigServer.Domain.Configuration.Formats;
@@ -95,6 +96,7 @@ namespace ConfigServer.Application.Api.Controllers
             var unavailable = dryRun ? EnsureReadable() : EnsureWritable();
             if (unavailable != null) return unavailable;
             if (body?.Changes == null) return BadRequest(Error("Body must be a JSON object with a 'changes' array."));
+            RecordAuditDetails(body.Changes, dryRun);
             var outOfScope = OutOfScopeChange(app, body.Changes);
             if (outOfScope != null) return StatusCode(StatusCodes.Status403Forbidden, new { error = outOfScope });
             if (await Catalog.ListFilesAsync(app, cancellationToken) == null) return NotFound(Error("Application not found."));
@@ -169,6 +171,26 @@ namespace ConfigServer.Application.Api.Controllers
                     return $"Access denied: no write access to environment '{target}' of application '{app}'.";
             }
             return null;
+        }
+
+        /// <summary>
+        /// Tells the audit entry which variables the request targets, as "scope:key" (keys and scopes only, never values;
+        /// at most <see cref="AuditItems.MaxChanges"/>), and marks dry runs and truncated lists. Set before the scope check so
+        /// denied attempts show what they tried to change.
+        /// </summary>
+        private void RecordAuditDetails(IEnumerable<OverrideChange> changes, bool dryRun)
+        {
+            var listed = changes
+                .Where(c => c != null)
+                .Select(c => (string.IsNullOrEmpty(c.Scope) ? OverridesGrid.DefaultScope : c.Scope) + ":" + c.Key)
+                .Take(AuditItems.MaxChanges + 1)
+                .ToList();
+            var truncated = listed.Count > AuditItems.MaxChanges;
+            HttpContext.Items[AuditItems.Changes] = truncated ? listed.Take(AuditItems.MaxChanges).ToList() : listed;
+            var flags = new List<string>(2);
+            if (dryRun) flags.Add(AuditItems.DryRun);
+            if (truncated) flags.Add(AuditItems.ChangesTruncated);
+            if (flags.Count > 0) HttpContext.Items[AuditItems.Detail] = string.Join(",", flags);
         }
 
         /// <summary>Environment names (declared + inferred from override files of all apps), in catalog order.</summary>

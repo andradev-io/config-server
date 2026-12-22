@@ -66,6 +66,10 @@ Production and Docker require OIDC (`Auth:Mode=Oidc`, `Auth:Oidc:Authority`, `Cl
 
 An optional [MCP](https://modelcontextprotocol.io) server lets an assistant read configs, compare environments, find variables and, if you allow it, plan and apply override changes. It uses one scoped API key, secrets are always masked, and writes need the user's confirmation. Stdio (dotnet tool) and streamable HTTP (container image `config-server-mcp`). See [docs/mcp.md](docs/mcp.md).
 
+## Audit log
+
+The API records who changed what (writes, sign-in failures, denied requests; never values or secrets) in `data/audit.jsonl`, rotated by size. Admins read it with `GET api/audit` (filters: from, to, actor, app, environment, action, outcome, limit). Settings: `Audit:Enabled`, `Audit:Path`, `Audit:MaxBytes`, `Audit:MaxFiles`, `Audit:IncludeReads`.
+
 ## Live demo
 
 **https://config.demo.andradev.io** is a public sandbox: pick a persona (Viewer, Developer or Admin) on the sign-in page, and you get a private workspace of sample data to explore and edit. Nothing is shared between visitors, your workspace is discarded after a couple of hours without activity, and Access management and OIDC API keys are simulated. Please do not enter real secrets or real configuration.
