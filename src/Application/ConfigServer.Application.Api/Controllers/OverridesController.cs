@@ -45,10 +45,11 @@ namespace ConfigServer.Application.Api.Controllers
         /// <summary>
         /// The grid limited to the environments the caller can read; the "default" scope (column and values) only when the
         /// caller can read every environment of the app. Effective values of readable environments still say when they come
-        /// from the default. API keys get the same filtered view as users.
+        /// from the default. API keys get the same filtered view as users. Declared secrets are always masked;
+        /// maskSecrets=true also masks variables whose key looks like a credential (SecretMasker heuristic).
         /// </summary>
         [HttpGet("api/apps/{app}/overrides")]
-        public async Task<IActionResult> Get(string app, CancellationToken cancellationToken)
+        public async Task<IActionResult> Get(string app, [FromQuery] bool maskSecrets = false, CancellationToken cancellationToken = default)
         {
             if (!ConfigNames.IsValidAppName(app)) return BadRequest(Error("Invalid application name."));
             var unavailable = EnsureReadable();
@@ -70,7 +71,7 @@ namespace ConfigServer.Application.Api.Controllers
                 scopes.AddRange(environments);
 
                 var variables = OverridesGrid.Build(SnapshotAccess.Restrict(appSnapshot, grants), environments)
-                    .Select(v => ToJson(v, showDefault)).ToList();
+                    .Select(v => ToJson(v, showDefault, maskSecrets && SecretMasker.LooksSecret(v.Key))).ToList();
                 var warnings = snapshot.Warnings
                     .Where(w => (w.App == null || w.App == app) && SnapshotAccess.IsVisible(w, grants))
                     .Select(w => (w.File + ": " + w.Error))
@@ -187,21 +188,21 @@ namespace ConfigServer.Application.Api.Controllers
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
         }
 
-        private static object ToJson(GridVariable variable, bool showDefault)
+        private static object ToJson(GridVariable variable, bool showDefault, bool forceMask = false)
         {
             var values = new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (var (scope, cell) in variable.Values.Where(v => showDefault || v.Key != OverridesGrid.DefaultScope))
-                values[scope] = cell.Masked
+                values[scope] = cell.Masked || forceMask
                     ? new Dictionary<string, object> { ["masked"] = true, ["file"] = cell.File }
                     : new Dictionary<string, object> { ["value"] = cell.Value, ["format"] = cell.Format.ToName(), ["file"] = cell.File };
 
             var effective = new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (var (env, item) in variable.Effective)
-                effective[env] = item.Masked
+                effective[env] = item.Masked || forceMask
                     ? new Dictionary<string, object> { ["masked"] = true, ["from"] = item.From }
                     : new Dictionary<string, object> { ["value"] = item.Value, ["from"] = item.From };
 
-            return new { key = variable.Key, type = variable.Type, secret = variable.Secret, declared = variable.Declared, values, effective };
+            return new { key = variable.Key, type = variable.Type, secret = variable.Secret || forceMask, declared = variable.Declared, values, effective };
         }
     }
 }

@@ -115,5 +115,16 @@ namespace ConfigServer.Tests.Api
 
             Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
         }
+
+        [TestMethod]
+        public async Task Overrides_grid_masks_credential_looking_keys_only_with_the_flag()
+        {
+            var plain = await (await Get("/api/apps/web/overrides")).Content.ReadAsStringAsync();
+            var masked = await (await Get("/api/apps/web/overrides?maskSecrets=true")).Content.ReadAsStringAsync();
+
+            StringAssert.Contains(plain, "k-123");
+            Assert.IsFalse(masked.Contains("k-123") || masked.Contains("p4ss"), masked);
+            StringAssert.Contains(masked, "db.host");
+        }
     }
 }
