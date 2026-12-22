@@ -36,6 +36,19 @@ internal sealed class McpHarness : IAsyncDisposable
     public McpOptions Options { get; private set; } = null!;
     public List<string> LogLines { get; } = [];
     public List<ElicitRequestParams> ElicitRequests { get; } = [];
+    public List<HttpRequestMessage> UpstreamRequests { get; } = [];
+
+    /// <summary>Starts an API + key only (no MCP server yet), for the HTTP host tests.</summary>
+    public static async Task<McpHarness> StartApiOnlyAsync(string permission = "read", bool noConfirm = false)
+    {
+        var h = new McpHarness();
+        var response = await h.Api.CreateClient().PostAsJsonAsync("/api/keys", new { name = "mcp-test", permission });
+        response.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        h.ApiKey = doc.RootElement.GetProperty("secret").GetString()!;
+        h.Options = new McpOptions { BaseUrl = new Uri("http://localhost"), ApiKey = h.ApiKey, WriteNoConfirm = noConfirm };
+        return h;
+    }
 
     private McpHarness()
     {
@@ -138,9 +151,9 @@ internal sealed class McpHarness : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        try { await Client.DisposeAsync(); } catch { }
-        try { await Host.StopAsync(); } catch { }
-        Host.Dispose();
+        try { if (Client is not null) await Client.DisposeAsync(); } catch { }
+        try { if (Host is not null) await Host.StopAsync(); } catch { }
+        Host?.Dispose();
         Api.Dispose();
         try { Directory.Delete(Dir, true); } catch { }
     }

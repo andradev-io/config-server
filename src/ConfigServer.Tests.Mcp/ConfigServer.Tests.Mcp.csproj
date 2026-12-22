@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Application\ConfigServer.Application.Api\ConfigServer.Application.Api.csproj" />
     <ProjectReference Include="..\Application\ConfigServer.Mcp.Core\ConfigServer.Mcp.Core.csproj" />
+    <ProjectReference Include="..\Application\ConfigServer.Application.Mcp.Http\ConfigServer.Application.Mcp.Http.csproj" />
   </ItemGroup>
 
 </Project>
