@@ -157,7 +157,8 @@ namespace ConfigServer.Application.Api.Authentication
             services.TryAddSingleton(sp => new ApiKeyManager(sp.GetRequiredService<IApiKeyStore>(), sp.GetRequiredService<TimeProvider>()));
         }
 
-        private static void EnsureOutside(string storePath, string configRoot, string label, string setting)
+        /// <summary>Throws when <paramref name="storePath"/> is inside <paramref name="configRoot"/> (no-op when the root is empty). Also used by the audit log.</summary>
+        internal static void EnsureOutside(string storePath, string configRoot, string label, string setting)
         {
             if (string.IsNullOrWhiteSpace(configRoot)) return;
             var root = Path.GetFullPath(configRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;

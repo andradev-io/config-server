@@ -1,3 +1,4 @@
+using ConfigServer.Application.Api.Audit;
 using ConfigServer.Application.Api.Authentication;
 using ConfigServer.Application.Api.Configuration;
 using ConfigServer.Application.Api.Demo;
@@ -34,6 +35,7 @@ namespace ConfigServer.Application.Api
             services.AddConfigServerCors(Configuration);
             services.AddConfigServerAuth(Configuration, Environment);
             services.AddConfigServerIdentityAdmin(Configuration);
+            services.AddConfigServerAudit(Configuration, Environment);
         }
 
         public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
@@ -66,6 +68,8 @@ namespace ConfigServer.Application.Api
 
             app.UseAuthentication();
             app.UseConfigServerDemo();
+            // Between authentication and authorization: knows the caller and records the 401/403 answers too.
+            app.UseConfigServerAudit();
             app.UseAuthorization();
 
             app.UseEndpoints(endpoints =>
