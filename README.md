@@ -62,6 +62,10 @@ curl "http://localhost:5000/config/billing-service/prd?format=yaml"
 
 Production and Docker require OIDC (`Auth:Mode=Oidc`, `Auth:Oidc:Authority`, `ClientId`). Copy `.env.example` to `.env` (git-ignored) for local values; names use `__` for sections (`Auth__Oidc__Authority`). Setting up Keycloak, including the admin service account used by the Access screen: [docs/keycloak-setup.md](docs/keycloak-setup.md).
 
+## MCP server
+
+An optional [MCP](https://modelcontextprotocol.io) server lets an assistant read configs, compare environments, find variables and, if you allow it, plan and apply override changes. It uses one scoped API key, secrets are always masked, and writes need the user's confirmation. Stdio (dotnet tool) and streamable HTTP (container image `config-server-mcp`). See [docs/mcp.md](docs/mcp.md).
+
 ## Live demo
 
 **https://config.demo.andradev.io** is a public sandbox: pick a persona (Viewer, Developer or Admin) on the sign-in page, and you get a private workspace of sample data to explore and edit. Nothing is shared between visitors, your workspace is discarded after a couple of hours without activity, and Access management and OIDC API keys are simulated. Please do not enter real secrets or real configuration.
