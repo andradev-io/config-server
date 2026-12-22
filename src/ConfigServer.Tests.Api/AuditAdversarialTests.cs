@@ -962,6 +962,7 @@ namespace ConfigServer.Tests.Api
             public Task<ConfigWriteResult> WriteAsync(string application, string fileName, string content, CancellationToken cancellationToken = default) => throw Boom();
             public Task WriteReservedAsync(string application, string fileName, string content, CancellationToken cancellationToken = default) => throw Boom();
             public Task<ConfigDeleteResult> DeleteAsync(string application, string fileName, CancellationToken cancellationToken = default) => throw Boom();
+            public Task<bool> DeleteApplicationAsync(string application, CancellationToken cancellationToken = default) => throw Boom();
         }
 
         /// <summary>Auth:Mode=Local host with real file stores and the audit file under its own temp directory.</summary>

@@ -2,11 +2,16 @@
 // Global application + environment selectors (app bar). The app switch goes through the
 // unsaved-changes check of the context store; the environment switch never loses edits.
 import { computed, ref, watch } from 'vue'
+import { useAuth } from '../auth/session'
+import { openNewApp } from '../composables/useAppDialogs'
 import { useContext } from '../composables/useContext'
+import { createAppDenial } from '../utils/access'
 import EnvDot from './EnvDot.vue'
 
 withDefaults(defineProps<{ stacked?: boolean }>(), { stacked: false })
 const ctx = useContext()
+const { grants } = useAuth()
+const canCreate = computed(() => createAppDenial(grants.value) === null)
 
 const appModel = computed({
   get: () => ctx.state.app,
@@ -44,7 +49,12 @@ watch(
       :loading="ctx.state.loading"
       no-data-text="No applications"
       class="ctx-app"
-    />
+    >
+      <template v-if="canCreate" #append-item>
+        <v-divider class="my-1" />
+        <v-list-item prepend-icon="mdi-plus" title="New application" @click="openNewApp" />
+      </template>
+    </v-autocomplete>
     <v-select
       v-model="envModel"
       :items="envItems"

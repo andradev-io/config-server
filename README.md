@@ -18,7 +18,7 @@ A configuration server. It keeps **one default config per application** plus **s
 
 - **Formats:** JSON, YAML and `.env`, mixed freely; the response can be rendered as JSON, YAML or `.env`.
 - **Deep merge:** objects merge recursively, arrays and scalars are replaced, the override wins.
-- **Management UI** (Vue 3 + Vuetify): view the merged result, compare environments, edit files, manage environments and declared variables, and an Azure DevOps-style **variables grid** (one row per key, one column per environment).
+- **Management UI** (Vue 3 + Vuetify): create and delete applications, view the merged result, compare environments, edit files, manage environments and declared variables, and an Azure DevOps-style **variables grid** (one row per key, one column per environment).
 - **Authentication:** any OIDC provider (JWT bearer), plus hashed API keys for pipelines. Machine credentials can also be created in the identity provider from the UI ("OIDC API keys").
 - **RBAC controlled by your identity provider:** grants per application and environment come from client roles in the token (`config:read|write|admin[:app[:env]]`). Admins can manage them from the UI through the provider's admin API (Keycloak first).
 - **Public sandbox:** a demo mode where every visitor gets a private, disposable workspace.
